@@ -1,17 +1,19 @@
-# 굿모닝 랭킹
+# 연아샘 랭킹
 
-굿모닝 마니또의 랭킹 게임 17개만 모은 사이트. 10명 안팎 한 그룹용.
+연세대학교 치과대학 친구들용 랭킹 게임 사이트 (10명 안팎). 게임 17개는 굿모닝 마니또 랭킹 게임에서 가져와 이름·캐릭터(이빨)를 바꿈.
 
-- **입장**: 닉네임 + PIN 4자리 (처음이면 등록, 다른 기기에서도 같은 닉네임·PIN으로 이어서)
+- **입장**: 닉네임(최대 5글자) + PIN 4자리 (처음이면 등록, 다른 기기에서도 같은 닉네임·PIN으로 이어서)
 - **코인**: 게임 한 판 +1 (3초에 한 번까지) · 게임 1등 신기록(방 최고 기록 경신) +100 · 1코인 걸고 1% 확률로 99코인
 - **전체 랭킹**: 코인 많은 순 · 대시보드에 게임별 순위 전부 · 실시간 소식
+- **정오 투표**: 매일 12시(한국 시간) 마감. 최다득표자 -100코인(동점이면 모두). 정오가 지난 뒤 처음 접속한 사람의 브라우저가 결과를 한 번 기록함 (`penalties/<날짜>`), 벌점은 코인에서 바로 빠져 보임
+- **커뮤니티**: 글·댓글(500자) · 좋아요 · 내 글/댓글 삭제
 
 ## 구조
 
 - 페이지: GitHub Pages (`public/` 폴더, `main`에 올리면 자동 배포)
 - 저장: Firebase Realtime Database + Authentication(이메일/비밀번호)
   - 닉네임+PIN은 내부적으로 `u<해시>@players.example.com` / `gm-rank-<PIN>` 계정이 됨
-- `public/config.js`의 `FIREBASE_CONFIG`가 `null`이면 로컬 확인용 서버(`node dev.mjs`, 메모리 저장)를 씀
+- 테스트: `node dev.mjs` 후 `http://localhost:5173/?mock` — Firebase 대신 그 브라우저 안의 가짜 저장소를 씀 (`?mock` 없이 열면 실제 DB에 연결되니 주의)
 
 ## Firebase 설정
 
@@ -36,9 +38,10 @@
 
 ## 파일
 
-- `public/games.js` — 원본 사이트의 게임 코드 (점수 안내 문구만 수정)
-- `public/icons.js` — 원본 게임 아이콘
-- `public/app.js` — 입장·대시보드·랭킹 게임·코인 뽑기 화면
-- `public/backend-firebase.js` — Firebase 저장 · `public/backend-http.js` — 로컬 확인용
+- `public/games.js` — 원본 사이트의 게임 코드 (이름·이빨 캐릭터·색만 수정)
+- `public/icons.js` — 게임 아이콘
+- `public/app.js` — 화면 (홈·게임·투표·커뮤니티·뽑기)
+- `public/backend.js` — 코인·기록·투표·커뮤니티 규칙
+- `public/store-firebase.js` — Firebase 저장 · `public/store-mock.js` — `?mock` 테스트용 저장
 - `database.rules.json` — Realtime Database 보안 규칙
-- `api/`, `dev.mjs` — 로컬 확인용 서버
+- `dev.mjs` — 로컬 확인용 정적 서버

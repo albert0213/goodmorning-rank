@@ -1,5 +1,4 @@
-// 힌트 잠금 미니게임 3종 — 301동 쌓기, 버스 피하기, 선물 받기 (캔버스)
-// 그림은 전부 굿모닝 로고 스타일: 굵은 검정 외곽선, 노랑·흰색·빨강 단색.
+// 랭킹 미니게임 (캔버스) — 원작: 굿모닝 마니또. 연아샘 랭킹용으로 이름·주인공(이빨) 수정
 
 const INK = '#111111';
 const SUN = '#FCEA2B';
@@ -10,6 +9,10 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+const P_TOOTH = new Path2D('M50 22 C42 12 20 8 15 26 C11 40 18 52 22 62 C26 74 25 90 33 92 C41 94 42 76 45 70 C47 65 53 65 55 70 C58 76 59 94 67 92 C75 90 74 74 78 62 C82 52 89 40 85 26 C80 8 58 12 50 22 Z');
+const P_TEYES = new Path2D('M30 41 Q36 32 42 41 M58 41 Q64 32 70 41');
+const P_TMOUTH = new Path2D('M39 50 Q50 52 61 50 Q59 62 50 62.5 Q41 62 39 50 Z');
+const P_THURT = new Path2D('M30 34 L41 44 M41 34 L30 44 M59 34 L70 44 M70 34 L59 44');
 const P_EYES = new Path2D('M25.5 46 Q33.7 32 41.9 46 M58.1 46 Q66.3 32 74.5 46');
 const P_MOUTH = new Path2D('M22 61 Q50 57 78 61 Q79 66 76 71 Q68 84 50 84.5 Q32 84 24 71 Q21 66 22 61 Z');
 const P_TEETH = new Path2D('M24.6 63.3 Q50 60 75.4 63.3 Q75.2 67.4 73.8 70.6 Q50 73.6 26.2 70.6 Q24.8 67.4 24.6 63.3 Z');
@@ -28,27 +31,28 @@ function outline(ctx, fill, lw = 3) {
   ctx.strokeStyle = INK;
   ctx.stroke();
 }
-// 로고 얼굴
+// 주인공: 이빨 (skin 기본값이면 흰 법랑질)
 function face(ctx, x, y, r, { hurt = false, rot = 0, skin = SUN } = {}) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
-  ctx.scale(r / 44, r / 44);
-  ctx.translate(-50, -50);
+  ctx.scale(r / 40, r / 40);
+  ctx.translate(-50, -52);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.arc(50, 50, 44, 0, Math.PI * 2);
-  outline(ctx, skin, 4.6);
-  ctx.lineWidth = 4.4;
-  ctx.stroke(hurt ? P_HURT : P_EYES);
+  ctx.fillStyle = skin === SUN ? WHITE : skin;
+  ctx.fill(P_TOOTH);
+  ctx.lineWidth = 4.6;
+  ctx.strokeStyle = INK;
+  ctx.stroke(P_TOOTH);
+  ctx.fillStyle = '#F7A8B8';
+  ctx.beginPath(); ctx.arc(27, 49, 4.5, 0, Math.PI * 2); ctx.arc(73, 49, 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 4.2;
+  ctx.stroke(hurt ? P_THURT : P_TEYES);
   ctx.fillStyle = MOUTH;
-  ctx.fill(P_MOUTH);
-  ctx.stroke(P_MOUTH);
-  ctx.fillStyle = WHITE;
-  ctx.fill(P_TEETH);
-  ctx.lineWidth = 3.6;
-  ctx.stroke(P_LINE);
+  ctx.fill(P_TMOUTH);
+  ctx.lineWidth = 3.4;
+  ctx.stroke(P_TMOUTH);
   ctx.restore();
 }
 function heart(ctx, x, y, s, on) {
@@ -102,7 +106,7 @@ function drawFloats(ctx, list, dt) {
   for (let i = list.length - 1; i >= 0; i--) if (list[i].life <= 0) list.splice(i, 1);
 }
 
-/* =================== 1. 301동 쌓기 =================== */
+/* =================== 1. 치과대학 쌓기 =================== */
 // endless: 랭킹용 (목표 없이 무너질 때까지)
 function makeStack(api, { endless = false } = {}) {
   const GOAL = endless ? Infinity : 25;
@@ -162,7 +166,7 @@ function makeStack(api, { endless = false } = {}) {
     api.buzz(12);
     if (floors >= GOAL) {
       cur = null;
-      floatText(floats, '301동 완공', W / 2, yOf(stack.length) - 20);
+      floatText(floats, '치과대학 완공', W / 2, yOf(stack.length) - 20);
       setTimeout(() => api.end(true), 900);
       return;
     }
@@ -213,7 +217,7 @@ function makeStack(api, { endless = false } = {}) {
     ctx.lineWidth = 3;
     ctx.strokeStyle = INK;
     ctx.stroke();
-    // 기단: 301동 현관
+    // 기단: 치과대학 현관
     const b = stack[0];
     const by = yOf(0);
     rr(ctx, b.x, by, b.w, FH, 3);
@@ -222,7 +226,7 @@ function makeStack(api, { endless = false } = {}) {
     outline(ctx, '#CFE3EF', 2);
     rr(ctx, b.x + 8, by + 6, 46, FH * 0.5, 4);
     outline(ctx, SUN, 2.5);
-    label(ctx, '301', b.x + 31, by + 6 + FH * 0.25, Math.min(16, FH * 0.42));
+    label(ctx, '치대', b.x + 31, by + 6 + FH * 0.25, Math.min(16, FH * 0.42));
     for (let i = 1; i < stack.length; i++) floorRect(ctx, stack[i].x, yOf(i), stack[i].w, FH, i, stack[i].perfect);
     if (cur) floorRect(ctx, cur.x, yOf(stack.length) - FH * 0.15, cur.w, FH, stack.length, false);
     for (const d of [...debris, ...(falling ? [falling] : [])]) {
@@ -236,7 +240,7 @@ function makeStack(api, { endless = false } = {}) {
       const t = stack[stack.length - 1];
       rr(ctx, t.x + t.w / 2 - 30, yOf(stack.length) + FH * 0.2, 60, FH * 0.75, 5);
       outline(ctx, SUN, 3);
-      label(ctx, '301', t.x + t.w / 2, yOf(stack.length) + FH * 0.58, FH * 0.5);
+      label(ctx, '치대', t.x + t.w / 2, yOf(stack.length) + FH * 0.58, FH * 0.5);
     }
     drawFloats(ctx, floats, dt);
   }
@@ -251,12 +255,12 @@ function makeStack(api, { endless = false } = {}) {
 
 /* =================== 2. 버스 피하기 =================== */
 const BUS_KINDS = [
-  { num: '5511', fill: '#3DA535', roof: '#68C05F', len: 1.75 },
-  { num: '5513', fill: '#3DA535', roof: '#68C05F', len: 1.75 },
-  { num: '5515', fill: '#3DA535', roof: '#68C05F', len: 1.75 },
-  { num: '5516', fill: '#3DA535', roof: '#68C05F', len: 1.75 },
-  { num: '관악02', fill: '#2E8A2A', roof: '#57A851', len: 1.35 },
-  { num: '셔틀', fill: '#F2F3EF', roof: '#FFFFFF', len: 1.55, text: INK },
+  { num: '7024', fill: '#3DA535', roof: '#68C05F', len: 1.75 },
+  { num: '7720', fill: '#3DA535', roof: '#68C05F', len: 1.75 },
+  { num: '153', fill: '#2F6FDB', roof: '#5A8FE6', len: 1.75 },
+  { num: '470', fill: '#2F6FDB', roof: '#5A8FE6', len: 1.75 },
+  { num: '마을', fill: '#2E8A2A', roof: '#57A851', len: 1.35 },
+  { num: '연세셔틀', fill: '#F2F3EF', roof: '#FFFFFF', len: 1.55, text: INK },
 ];
 // endless: 랭킹용 (부딪힐 때까지, 30초가 지나도 계속 빨라짐)
 function makeDodge(api, { endless = false } = {}) {
@@ -737,7 +741,7 @@ function makeStars(api) {
   };
 }
 
-/* =================== 랭킹 게임 A. 관악 계단 오르기 =================== */
+/* =================== 랭킹 게임 A. 치과병원 계단 오르기 =================== */
 // 다음 계단 방향(← →)을 눌러 오른다. 시간 막대는 오를수록 빨리 준다. 기록 = 계단 수
 function makeStairs(api) {
   let W, H, steps, pos, time, cam, floats, fallT, fallVy, fallY, bob, keysUp;
@@ -807,7 +811,7 @@ function makeStairs(api) {
     g.addColorStop(1, '#FFE27A');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
-    // 관악산 능선
+    // 안산 능선
     ctx.beginPath();
     ctx.moveTo(0, H * 0.5);
     for (let x = 0; x <= W; x += W / 8) ctx.lineTo(x, H * 0.5 - Math.abs(Math.sin((x / W) * 5.2 + 1.3)) * H * 0.12);
@@ -1260,7 +1264,7 @@ function makeCoffee(api) {
 }
 
 /* =================== 랭킹 게임 F. 도토리 피하기 =================== */
-// 관악산 도토리가 떨어진다. 좌우로 움직여 피하기. 피한 개수 = 기록. 하트 3
+// 안산 도토리가 떨어진다. 좌우로 움직여 피하기. 피한 개수 = 기록. 하트 3
 function makeAcorn(api) {
   let W, H, px, tx, items, dodged, life, inv, floats, spawnT, t, keys;
   function reset() {
@@ -1407,7 +1411,7 @@ function makeNumbers(api) {
   };
 }
 
-/* =================== 랭킹 게임 H. 굿모닝 색깔 맞히기 =================== */
+/* =================== 랭킹 게임 H. 연아샘 색깔 맞히기 =================== */
 // 글자 말고 '글자 색'을 고르기. 시간이 점점 줄어든다. 틀리거나 시간 끝이면 하트 -1
 function makeStroop(api) {
   const COLS = [['노랑', '#E8C400'], ['빨강', '#E5483B'], ['파랑', '#2F6FDB'], ['초록', '#2E9E5B']];
@@ -1799,8 +1803,8 @@ function makeOrbit(api) {
   };
 }
 
-/* =================== 랭킹 게임 N. 굿모닝 게임 =================== */
-// 숫자가 달린 굿모닝 얼굴들. 드래그로 네모를 그려 안의 숫자 합이 딱 10이면 사라진다.
+/* =================== 랭킹 게임 N. 연아샘 10 만들기 =================== */
+// 숫자가 달린 이빨들. 드래그로 네모를 그려 안의 숫자 합이 딱 10이면 사라진다.
 // 2분 동안 지운 얼굴 수 = 기록. 더 묶을 게 없으면 새 판이 깔린다 (판 크기는 기기와 상관없이 같음)
 function makeMorning(api) {
   const COLS = 8, ROWS = 12, TIME = 120;
@@ -1884,14 +1888,14 @@ function makeMorning(api) {
     return pick;
   }
   function tface(ctx, x, y, r, v, hot) {
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-    outline(ctx, hot ? WHITE : SUN, Math.max(1.6, r * 0.1));
-    ctx.lineWidth = Math.max(1.4, r * 0.09); ctx.lineCap = 'round'; ctx.strokeStyle = INK;
-    for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(x + s * r * 0.4, y - r * 0.28, r * 0.17, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); }
-    ctx.font = `900 ${Math.round(r * 0.95)}px ${FONT}`;
+    ctx.save(); ctx.translate(x, y); ctx.scale(r / 42, r / 42); ctx.translate(-50, -52);
+    ctx.fillStyle = hot ? '#DCE7F7' : WHITE; ctx.fill(P_TOOTH);
+    ctx.lineWidth = 2 * 42 / r; ctx.lineJoin = 'round'; ctx.strokeStyle = INK; ctx.stroke(P_TOOTH); // 화면에서 약 2px
+    ctx.restore();
+    ctx.font = `900 ${Math.round(r * 0.9)}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = MOUTH;
-    ctx.fillText(String(v), x, y + r * 0.3);
+    ctx.fillStyle = hot ? MOUTH : '#0E1B3D';
+    ctx.fillText(String(v), x, y - r * 0.18);
   }
   function draw(ctx, dt) {
     if (api.W !== W || api.H !== H) { ({ W, H } = api); layout(); }
@@ -1954,23 +1958,23 @@ function makeMorning(api) {
 
 /* =================== 모달과 루프 =================== */
 export const GAMES = {
-  tower: { title: '301동 쌓기 랭킹', goal: '무너질 때까지 높이', how: '탭 또는 스페이스: 층 내려놓기', win: '', lose: '무너짐', make: (api) => makeStack(api, { endless: true }) },
-  place: { title: '301동 쌓기', goal: '25층 쌓기', how: '탭 또는 스페이스: 층 내려놓기', win: '301동 완공', lose: '무너짐', make: makeStack },
-  stairs: { title: '관악 계단 오르기', goal: '헛디디거나 숨찰 때까지', how: '다음 계단 방향을 ← → 버튼(또는 화면 왼쪽·오른쪽 탭)으로 · 시간 막대가 갈수록 빨리 줄어요', pad: true, win: '', lose: '굴러떨어짐', make: makeStairs },
+  tower: { title: '치과대학 쌓기', goal: '무너질 때까지 높이', how: '탭 또는 스페이스: 층 내려놓기', win: '', lose: '무너짐', make: (api) => makeStack(api, { endless: true }) },
+  place: { title: '치과대학 쌓기', goal: '25층 쌓기', how: '탭 또는 스페이스: 층 내려놓기', win: '치과대학 완공', lose: '무너짐', make: makeStack },
+  stairs: { title: '치과병원 계단 오르기', goal: '헛디디거나 숨찰 때까지', how: '다음 계단 방향을 ← → 버튼(또는 화면 왼쪽·오른쪽 탭)으로 · 시간 막대가 갈수록 빨리 줄어요', pad: true, win: '', lose: '굴러떨어짐', make: makeStairs },
   magpie: { title: '까치 날리기', goal: '건물 사이 틈 지나기', how: '탭 또는 스페이스: 날갯짓 · 지날수록 빨라지고 틈이 좁아져요', win: '', lose: '쿵', make: makeFlap },
-  alarm: { title: '알람 끄기', goal: '울리는 알람 끄기', how: '울리는 알람을 탭 (키보드 1~9) · 놓치거나 빈 곳을 누르면 하트 -1', win: '', lose: '늦잠', make: makeAlarm },
+  alarm: { title: '아침 진료 알람 끄기', goal: '울리는 알람 끄기', how: '울리는 알람을 탭 (키보드 1~9) · 놓치거나 빈 곳을 누르면 하트 -1', win: '', lose: '늦잠', make: makeAlarm },
   shuttle: { title: '셔틀 타이밍', goal: '정류장 칸에서 셔틀 세우기', how: '셔틀이 초록 정류장 칸 안에 있을 때 탭 또는 스페이스 · 칸은 좁아지고 셔틀은 빨라져요 · 놓치면 하트 -1', win: '', lose: '셔틀 놓침', make: makeShuttle },
   coffee: { title: '아아 따르기', goal: '노란 칸에 맞춰 따르기', how: '꾹 누르는 동안 커피가 차요 · 노란 칸에서 손 떼기 · 칸 밖이면 하트 -1, 넘치면 바로 끝', win: '', lose: '커피 쏟음', make: makeCoffee },
   acorn: { title: '도토리 피하기', goal: '떨어지는 도토리 피하기', how: '좌우로 끌거나 아래 버튼·화살표 키로 움직이기 · 피한 도토리 수가 기록 · 3번 맞으면 끝', pad: true, win: '', lose: '도토리 맞음', make: makeAcorn },
-  numbers: { title: '번호표 순서대로', goal: '1부터 차례로 누르기', how: '흩어진 번호를 1부터 순서대로 탭 · 단계마다 번호가 하나씩 늘어요 · 틀리거나 시간이 끝나면 하트 -1', win: '', lose: '순서 꼬임', make: makeNumbers },
-  stroop: { title: '굿모닝 색깔 맞히기', goal: '글자 말고 글자 색 고르기', how: '글자가 쓰인 색을 아래 버튼에서 고르기 (키보드 1~4) · 갈수록 시간이 짧아져요 · 틀리면 하트 -1', win: '', lose: '헷갈림', make: makeStroop },
+  numbers: { title: '진료 번호표 순서대로', goal: '1부터 차례로 누르기', how: '흩어진 번호를 1부터 순서대로 탭 · 단계마다 번호가 하나씩 늘어요 · 틀리거나 시간이 끝나면 하트 -1', win: '', lose: '순서 꼬임', make: makeNumbers },
+  stroop: { title: '연아샘 색깔 맞히기', goal: '글자 말고 글자 색 고르기', how: '글자가 쓰인 색을 아래 버튼에서 고르기 (키보드 1~4) · 갈수록 시간이 짧아져요 · 틀리면 하트 -1', win: '', lose: '헷갈림', make: makeStroop },
   rope: { title: '줄넘기', goal: '걸릴 때까지 넘기', how: '줄이 발밑으로 올 때 탭 또는 스페이스 · 넘을수록 줄이 빨라져요 · 한 번 걸리면 끝', win: '', lose: '줄에 걸림', make: makeRope },
   lift: { title: '리프팅', goal: '공 떨어뜨리지 않기', how: '떨어지는 공을 탭해서 띄우기 · 공의 옆을 차면 반대쪽으로 날아가요 · 바닥에 닿으면 끝', win: '', lose: '공 떨어뜨림', make: makeLift },
   snake: { title: '김밥 꼬리잡기', goal: '김밥 먹고 길어지기', how: '밀어서(스와이프) 또는 화살표 키로 방향 바꾸기 · 짧게 탭하면 탭한 쪽으로 꺾어요 · 벽이나 꼬리에 닿으면 끝', win: '', lose: '쿵', make: makeSnake },
-  bridge: { title: '잔디밭 다리 놓기', goal: '막대로 다음 잔디까지 건너기', how: '꾹 누르면 막대가 자라고 떼면 넘어져요 · 다음 잔디에 닿게 · 모자라거나 넘치면 풍덩', win: '', lose: '풍덩', make: makeBridge },
+  bridge: { title: '백양로 다리 놓기', goal: '막대로 다음 잔디까지 건너기', how: '꾹 누르면 막대가 자라고 떼면 넘어져요 · 다음 잔디에 닿게 · 모자라거나 넘치면 풍덩', win: '', lose: '풍덩', make: makeBridge },
   orbit: { title: '빙글빙글', goal: '햇님 모으기', how: '얼굴이 원을 따라 돌아요 · 탭 또는 스페이스로 방향 바꾸기 · 노란 햇님은 먹고 빨간 알람은 피하기', win: '', lose: '알람에 부딪힘', make: makeOrbit },
-  morning: { title: '굿모닝 게임', goal: '묶어서 합 10 만들기', how: '드래그로 네모를 그려 안에 든 숫자 합이 딱 10이면 사라져요 · 2분 동안 지운 얼굴 수가 기록 · 더 묶을 게 없으면 새 판', win: '', lose: '시간 끝', make: makeMorning },
-  busrank: { title: '버스 피하기 랭킹', goal: '부딪힐 때까지 버티기', how: '아래 좌우 버튼 또는 화살표 키: 차선 이동 · 30초가 지나도 계속 빨라져요', pad: true, win: '', lose: '버스와 충돌', make: (api) => makeDodge(api, { endless: true }) },
+  morning: { title: '연아샘 10 만들기', goal: '묶어서 합 10 만들기', how: '드래그로 네모를 그려 안에 든 숫자 합이 딱 10이면 사라져요 · 2분 동안 지운 이빨 수가 기록 · 더 묶을 게 없으면 새 판', win: '', lose: '시간 끝', make: makeMorning },
+  busrank: { title: '신촌 버스 피하기', goal: '부딪힐 때까지 버티기', how: '아래 좌우 버튼 또는 화살표 키: 차선 이동 · 30초가 지나도 계속 빨라져요', pad: true, win: '', lose: '버스와 충돌', make: (api) => makeDodge(api, { endless: true }) },
   bus: { title: '버스 피하기', goal: '30초 버티기', how: '아래 좌우 버튼 또는 화살표 키: 차선 이동', pad: true, win: '무사 통과', lose: '버스와 충돌', make: makeDodge },
   gift: { title: '선물 받기', goal: '선물 25개', how: '좌우로 끌기: 이동 · 알람시계 하나라도 받으면 실패', win: '선물 25개 성공', lose: '늦잠', make: makeCatch },
   zodiac: { title: '별 잇기', goal: '반짝인 순서 기억하기', how: '반짝인 순서대로 별 탭 · 틀리면 그 단계부터 다시', win: '별 잇기 12단계 완성', lose: '순서 틀림', make: makeStars },
@@ -2129,321 +2133,5 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
   raf = requestAnimationFrame(loop);
   // 로컬 개발 서버에서만 자동 검증용 손잡이를 연다
   if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__game = { win: () => api.end(true), lose: () => api.end(false), state: () => game.debug?.(), phase: () => phase, drop: () => game.down?.(0, 0), down: (x, y) => game.down?.(x, y), move: (x, y = 0) => game.move?.(x, y, true), up: (x, y) => game.up?.(x, y), key: (k, d = true) => game.key?.(k, d, false), nudge: (d) => game.nudge?.(d), skip: (t) => game.skip?.(t) };
-  return { close };
-}
-
-/* =================== 둘이서 굿모닝 (협동) =================== */
-// 판은 서버가 들고 있고, 여기선 그리기와 네모 고르기만. call(action, body) → 서버 응답 (room·pid·token은 부르는 쪽이 붙임)
-export function openCoop({ id, view, call, onClose }) {
-  const COLS = 8, ROWS = 12, MATE = '#4FA3E0', GREEN = '#2E9E5B';
-  const root = document.createElement('div');
-  root.className = 'game coop-game';
-  root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-modal', 'true');
-  root.setAttribute('aria-label', '둘이서 굿모닝');
-  root.innerHTML = `<div class="game-panel">
-    <div class="game-top"><b class="game-title">둘이서 굿모닝</b><span class="game-score"></span><button type="button" class="game-close" aria-label="닫기">×</button></div>
-    <div class="game-stage"><canvas></canvas><div class="game-layer"></div></div>
-  </div>`;
-  document.body.append(root);
-  const prevOverflow = document.documentElement.style.overflow;
-  document.documentElement.style.overflow = 'hidden';
-  const stage = root.querySelector('.game-stage');
-  const canvas = root.querySelector('canvas');
-  const layer = root.querySelector('.game-layer');
-  const scoreEl = root.querySelector('.game-score');
-  const ctx = canvas.getContext('2d');
-  let sid = id, cur = view, grid = null, ver = -1, skew = view ? view.now - Date.now() : 0;
-  let W = 1, H = 1, cell = 10, ox = 0, oy = 0, sel = null, pops = [], floats = [], seen = new Set();
-  let inflight = 0, pendN = 0, closed = false, pollT = 0, raf = 0, last = performance.now(), layerKey = '', pressed = false, gone = false, msg = '';
-  let prac = null; // 기다리는 동안 혼자 연습하는 판 (내 화면에서만, 기록·점수 없음)
-  const now = () => Date.now() + skew;
-  const mySide = () => (cur && cur.side) || '';
-  const mateNick = () => (mySide() === 'a' ? cur.b : cur.a) || '짝';
-  function phase() {
-    if (gone || !cur || cur.st === 'gone') return 'gone';
-    if (cur.st === 'wait') return now() >= cur.waitUntil ? 'nobody' : 'wait';
-    if (cur.st === 'done' || now() >= cur.endAt) return 'over';
-    return now() < cur.startAt ? 'count' : 'play';
-  }
-  function layout() {
-    cell = Math.floor(Math.min((W - 16) / COLS, (H - 104) / ROWS));
-    ox = (W - cell * COLS) / 2;
-    oy = 90 + (H - 104 - cell * ROWS) / 2;
-  }
-  function resize() {
-    // 창이 커지는 애니메이션 중에도 실제 크기로 (getBoundingClientRect는 애니메이션 배율이 섞임)
-    const dpr = Math.min(2, devicePixelRatio || 1);
-    W = Math.max(1, stage.clientWidth); H = Math.max(1, stage.clientHeight);
-    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    layout();
-  }
-  const center = (i) => [ox + ((i % COLS) + 0.5) * cell, oy + (Math.floor(i / COLS) + 0.5) * cell];
-  // 서버 판 받아들이기: 짝이 지운 칸은 파란색으로 터뜨림
-  function adopt(v) {
-    if (!v || v.id !== sid) return;
-    skew = v.now - Date.now();
-    cur = v;
-    if (!v.grid) return;
-    if (grid && v.ver > ver) {
-      for (const m of v.moves || []) {
-        if (seen.has(m.id)) continue;
-        seen.add(m.id);
-        if (m.s === v.side) continue;
-        for (const i of m.c) if (grid[i]) { const [x, y] = center(i); pops.push({ x, y, v: grid[i], t: 0, mate: true }); }
-        const [x, y] = center(m.c[0]);
-        floatText(floats, `+${m.n}`, x, y - cell * 0.6, MATE);
-        if (m.nb) floatText(floats, '새 판!', W / 2, H / 2, '#B8860B');
-      }
-    } else if (!grid) for (const m of v.moves || []) seen.add(m.id);
-    if (v.ver > ver || !grid) { grid = v.grid.split('').map(Number); ver = v.ver; }
-  }
-  function box(g = grid) {
-    if (!sel || !g) return null;
-    const c0 = Math.min(sel.a[0], sel.b[0]), c1 = Math.max(sel.a[0], sel.b[0]), r0 = Math.min(sel.a[1], sel.b[1]), r1 = Math.max(sel.a[1], sel.b[1]);
-    let sum = 0, n = 0;
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const v = g[r * COLS + c]; if (v) { sum += v; n++; } }
-    return { c0, c1, r0, r1, sum, n };
-  }
-  // 기다리는 동안 혼자 연습 (12/5 사용자 요청): 짝이 들어오면(서버 판이 시작되면) 바로 둘이서 판으로 넘어감
-  const practicing = () => !!prac && phase() === 'wait';
-  function hasMove(g) {
-    const P = Array.from({ length: ROWS + 1 }, () => new Array(COLS + 1).fill(0));
-    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) P[r + 1][c + 1] = g[r * COLS + c] + P[r][c + 1] + P[r + 1][c] - P[r][c];
-    for (let r0 = 0; r0 < ROWS; r0++) for (let r1 = r0; r1 < ROWS; r1++) for (let c0 = 0; c0 < COLS; c0++) for (let c1 = c0; c1 < COLS; c1++) {
-      const s = P[r1 + 1][c1 + 1] - P[r0][c1 + 1] - P[r1 + 1][c0] + P[r0][c0];
-      if (s === 10) return true;
-      if (s > 10) break;
-    }
-    return false;
-  }
-  function pracGrid() {
-    let g;
-    do g = Array.from({ length: ROWS * COLS }, () => 1 + Math.floor(Math.random() * 9)); while (!hasMove(g));
-    return g;
-  }
-  function pracRelease() {
-    const b = box(prac.grid);
-    sel = null;
-    if (!b || b.sum !== 10) return;
-    for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) {
-      const i = r * COLS + c;
-      if (prac.grid[i]) { const [x, y] = center(i); pops.push({ x, y, v: prac.grid[i], t: 0 }); prac.grid[i] = 0; }
-    }
-    prac.n += b.n;
-    floatText(floats, `+${b.n}`, ox + ((b.c0 + b.c1 + 1) / 2) * cell, oy + b.r0 * cell, GREEN);
-    try { if (navigator.vibrate) navigator.vibrate(8); } catch { /* 무시 */ }
-    if (!hasMove(prac.grid)) { prac.grid = pracGrid(); floatText(floats, '새 판!', W / 2, H / 2, '#B8860B'); }
-  }
-  const cellAt = (x, y) => [clamp(Math.floor((x - ox) / cell), 0, COLS - 1), clamp(Math.floor((y - oy) / cell), 0, ROWS - 1)];
-  let views = null; // 보낸 네모들이 다 돌아오기 전에 받은 판은 마지막에 한꺼번에
-  async function release() {
-    if (practicing()) { pracRelease(); return; }
-    const b = box();
-    sel = null;
-    if (!b || phase() !== 'play' || b.sum !== 10) return;
-    for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) {
-      const i = r * COLS + c;
-      if (grid[i]) { const [x, y] = center(i); pops.push({ x, y, v: grid[i], t: 0 }); grid[i] = 0; }
-    }
-    floatText(floats, `+${b.n}`, ox + ((b.c0 + b.c1 + 1) / 2) * cell, oy + b.r0 * cell, GREEN);
-    try { if (navigator.vibrate) navigator.vibrate(8); } catch { /* 무시 */ }
-    inflight++; pendN += b.n;
-    let res = null;
-    try {
-      res = await call('coop_move', { id: sid, r0: b.r0, c0: b.c0, r1: b.r1, c1: b.c1 });
-    } catch { /* 아래에서 다시 받음 */ }
-    inflight--; pendN -= b.n;
-    if (res && res.view) {
-      for (const m of res.view.moves || []) if (m.s === res.view.side) seen.add(m.id);
-      const lastMine = (res.view.moves || []).filter((m) => m.s === res.view.side).pop();
-      if (res.ok && lastMine && lastMine.nb) floatText(floats, '새 판!', W / 2, H / 2, '#B8860B');
-      if (!res.ok && phase() === 'play') floatText(floats, '짝이 먼저 지웠어요', W / 2, oy - 8, MATE);
-      views = res.view;
-    }
-    if (!inflight) { ver = -1; adopt(views || cur); views = null; }
-  }
-  async function poll() {
-    if (closed) return;
-    try {
-      const r = await call('coop_get', { id: sid });
-      if (closed) return;
-      if (inflight) views = r.view; else adopt(r.view);
-    } catch (e) {
-      if (e && e.code === 'coop_gone') gone = true;
-    }
-    const ph = phase();
-    pollT = setTimeout(poll, ph === 'play' || ph === 'count' ? 450 : ph === 'over' ? (cur && cur.result ? 2500 : 900) : 1200);
-  }
-  function btn(text, cls, fn) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = `btn ${cls}`; b.textContent = text;
-    b.addEventListener('click', fn);
-    return b;
-  }
-  const el = (tag, text, cls = '') => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
-  async function rematch() {
-    try {
-      const r = await call('coop_open', { after: sid });
-      switchTo(r.id, r.view);
-    } catch (e) { msg = '다시 찾지 못했어요 · 닫고 다시 해 주세요'; layerKey = ''; }
-  }
-  async function joinNext() {
-    try {
-      const r = await call('coop_join', { id: cur.next });
-      switchTo(cur.next, r.view);
-    } catch (e) { msg = e && e.code === 'coop_gone' ? '그 판은 이미 시작했거나 끝났어요' : '들어가지 못했어요'; layerKey = ''; }
-  }
-  function switchTo(nid, v) {
-    sid = nid; cur = v; grid = null; ver = -1; seen = new Set(); pops = []; floats = []; sel = null; msg = ''; layerKey = ''; gone = false;
-    adopt(v);
-    clearTimeout(pollT); poll();
-  }
-  function renderLayer() {
-    const ph = phase();
-    const key = [ph, sid, cur && cur.result ? 'r' : '', cur && cur.next, msg, practicing() ? 'p' : ''].join('|');
-    layer.hidden = ph === 'play' || ph === 'count' || practicing();
-    if (key === layerKey) return;
-    layerKey = key;
-    layer.replaceChildren();
-    if (ph === 'wait') {
-      layer.append(el('h3', '같이 할 사람 기다리는 중'), el('p', '홈과 랭킹 게임 탭에 내 닉네임이 떠요 · 단톡방에 알려 보세요'), el('p', '', 'game-note coop-left'),
-        btn('기다리는 동안 혼자 연습', 'sun big', () => { prac = prac || { grid: pracGrid(), n: 0 }; layerKey = ''; }), btn('그만 기다리기', '', close));
-    } else if (ph === 'nobody') {
-      layer.append(el('h3', '아무도 안 왔어요'), el('p', '5분이 지나 목록에서 내려갔어요'), btn('다시 찾기', 'sun big', rematch), btn('닫기', '', close));
-    } else if (ph === 'gone') {
-      layer.append(el('h3', '판이 없어졌어요'), btn('닫기', 'sun big', close));
-    } else if (ph === 'over') {
-      const mine = mySide() === 'a' ? cur.sa : cur.sb;
-      const mate = mySide() === 'a' ? cur.sb : cur.sa;
-      layer.append(el('h3', `둘이서 ${cur.score}개`), el('p', `나 ${mine}개 · ${mateNick()} ${mate}개`));
-      const r = cur.result;
-      if (!r) layer.append(el('p', '기록 정리 중'));
-      else {
-        const bits = [];
-        if (r.rec) bits.push(r.recPts ? `방 신기록 · 둘 다 +${r.recPts}점` : '방 신기록');
-        if (r.playPts) bits.push(`판 보상 · 둘 다 +${r.playPts}점`);
-        bits.push(`이 짝 최고 ${r.pairBest}개`);
-        layer.append(el('p', bits.join(' · '), 'game-note'));
-      }
-      if (cur.next && cur.nextBy && cur.nextBy === mateNick()) layer.append(btn(`${cur.nextBy}님이 한 판 더 하재요 · 같이 하기`, 'sun big', joinNext));
-      else layer.append(btn('한 판 더 (다시 사람 찾기)', 'sun big', rematch));
-      layer.append(btn('닫기', '', close));
-    }
-    if (msg) layer.append(el('p', msg));
-    setTimeout(() => layer.querySelector('button')?.focus(), 30);
-  }
-  function tface(x, y, r, v, fill) {
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-    outline(ctx, fill, Math.max(1.6, r * 0.1));
-    ctx.lineWidth = Math.max(1.4, r * 0.09); ctx.lineCap = 'round'; ctx.strokeStyle = INK;
-    for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(x + s * r * 0.4, y - r * 0.28, r * 0.17, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); }
-    ctx.font = `900 ${Math.round(r * 0.95)}px ${FONT}`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = MOUTH;
-    ctx.fillText(String(v), x, y + r * 0.3);
-  }
-  function drawFaces(g, b, dt) {
-    const fr = cell * 0.44;
-    for (let i = 0; i < ROWS * COLS; i++) {
-      const v = g[i];
-      if (!v) continue;
-      const r = Math.floor(i / COLS), c = i % COLS;
-      const hot = b && c >= b.c0 && c <= b.c1 && r >= b.r0 && r <= b.r1;
-      tface(ox + (c + 0.5) * cell, oy + (r + 0.5) * cell, fr, v, hot ? WHITE : SUN);
-    }
-    for (const p of pops) {
-      p.t += dt;
-      ctx.globalAlpha = clamp(1 - p.t / 0.4, 0, 1);
-      tface(p.x, p.y - p.t * 60, fr * (1 + p.t * 1.2), p.v, p.mate ? '#BFE3FA' : SUN);
-      ctx.globalAlpha = 1;
-    }
-    pops = pops.filter((p) => p.t < 0.4);
-    if (b) {
-      const ok = b.sum === 10;
-      rr(ctx, ox + b.c0 * cell + 1, oy + b.r0 * cell + 1, (b.c1 - b.c0 + 1) * cell - 2, (b.r1 - b.r0 + 1) * cell - 2, 8);
-      ctx.fillStyle = ok ? 'rgba(46,158,91,.22)' : 'rgba(17,17,17,.06)'; ctx.fill();
-      ctx.setLineDash(ok ? [] : [6, 4]); ctx.lineWidth = ok ? 3 : 2; ctx.strokeStyle = ok ? GREEN : INK; ctx.stroke(); ctx.setLineDash([]);
-      const ty = oy + b.r0 * cell - 14;
-      label(ctx, `합 ${b.sum}`, ox + ((b.c0 + b.c1 + 1) / 2) * cell, ty < 88 ? oy + (b.r1 + 1) * cell + 14 : ty, 16, ok ? GREEN : INK);
-    }
-  }
-  function drawPrac(dt) {
-    const left = Math.max(0, Math.ceil((cur.waitUntil - now()) / 1000));
-    scoreEl.textContent = `연습 ${prac.n}개`;
-    label(ctx, `혼자 연습 ${prac.n}개`, W / 2, 24, 22);
-    label(ctx, `짝 기다리는 중 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, W / 2, 50, 14, MATE);
-    label(ctx, '연습은 기록·점수 없음 · 짝이 들어오면 바로 둘이서 시작', W / 2, 74, 12, '#6B6B60');
-    drawFaces(prac.grid, pressed ? box(prac.grid) : null, dt);
-    drawFloats(ctx, floats, dt);
-  }
-  function draw(dt) {
-    ctx.fillStyle = '#FFFDF0'; ctx.fillRect(0, 0, W, H);
-    const ph = phase();
-    if (practicing()) { drawPrac(dt); return; }
-    if (!cur || !grid) return;
-    const total = (cur.score || 0) + pendN;
-    const mine = (mySide() === 'a' ? cur.sa : cur.sb) + pendN;
-    const mate = mySide() === 'a' ? cur.sb : cur.sa;
-    const left = clamp((cur.endAt - now()) / 1000, 0, 120);
-    const T = Math.max(1, (cur.endAt - cur.startAt) / 1000);
-    scoreEl.textContent = `${total}개`;
-    const bw = Math.min(W - 40, 320);
-    rr(ctx, (W - bw) / 2, 66, bw, 12, 6); outline(ctx, WHITE, 2.4);
-    rr(ctx, (W - bw) / 2 + 2, 68, Math.max(0, (bw - 4) * Math.min(1, left / T)), 8, 4);
-    ctx.fillStyle = left < 20 ? MOUTH : GREEN; ctx.fill();
-    label(ctx, `둘이서 ${total}개`, W / 2, 24, 22);
-    label(ctx, `나 ${mine}`, 18, 50, 14, GREEN, 'left');
-    label(ctx, `${mateNick()} ${mate}`, W / 2, 50, 14, MATE);
-    label(ctx, `${Math.ceil(left)}초`, W - 18, 50, 14, left < 20 ? MOUTH : '#6B6B60', 'right');
-    const b = ph === 'play' ? box() : null;
-    drawFaces(grid, b, dt);
-    if (ph === 'count') {
-      ctx.fillStyle = 'rgba(255,253,240,.78)'; ctx.fillRect(0, 0, W, H);
-      label(ctx, String(Math.max(1, Math.ceil((cur.startAt - now()) / 1000))), W / 2, H / 2 - 10, 72);
-      label(ctx, `${mateNick()}님과 같은 판을 같이 지워요`, W / 2, H / 2 + 50, 16, '#3A3520');
-    }
-    drawFloats(ctx, floats, dt);
-  }
-  function loop(t) {
-    const dt = Math.min(0.05, (t - last) / 1000);
-    last = t;
-    if (prac && !['wait', 'nobody'].includes(phase())) { prac = null; sel = null; pressed = false; pops = []; floats = []; }
-    renderLayer();
-    const lt = layer.querySelector('.coop-left');
-    if (lt && cur) lt.textContent = `${Math.max(0, Math.ceil((cur.waitUntil - now()) / 1000))}초 더 기다려요`;
-    ctx.clearRect(0, 0, W, H);
-    draw(dt);
-    raf = requestAnimationFrame(loop);
-  }
-  const pos = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  canvas.addEventListener('pointerdown', (e) => { if (phase() !== 'play' && !practicing()) return; e.preventDefault(); pressed = true; try { canvas.setPointerCapture(e.pointerId); } catch { /* 무시 */ } const p = cellAt(...pos(e)); sel = { a: p, b: p }; });
-  canvas.addEventListener('pointermove', (e) => { if (sel && pressed) sel.b = cellAt(...pos(e)); });
-  const up = () => { if (!pressed) return; pressed = false; release(); };
-  canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', up);
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  addEventListener('keydown', onKey);
-  const ro = new ResizeObserver(() => resize());
-  ro.observe(stage);
-  function close() {
-    if (closed) return;
-    closed = true;
-    if (phase() === 'wait' || phase() === 'nobody') call('coop_cancel', { id: sid }).catch(() => {});
-    clearTimeout(pollT);
-    cancelAnimationFrame(raf);
-    ro.disconnect();
-    removeEventListener('keydown', onKey);
-    root.remove();
-    document.documentElement.style.overflow = prevOverflow;
-    if (onClose) onClose();
-  }
-  root.querySelector('.game-close').addEventListener('click', close);
-  resize();
-  adopt(view);
-  raf = requestAnimationFrame(loop);
-  poll();
-  // 로컬 개발 서버에서만 자동 검증용 손잡이
-  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__coop = { state: () => ({ grid: grid && grid.slice(), side: mySide(), phase: phase(), cur, cell, ox, oy, practicing: practicing(), prac: prac && { n: prac.n, grid: prac.grid.slice() } }), pick: (r0, c0, r1, c1) => { sel = { a: [c0, r0], b: [c1, r1] }; return release(); } };
   return { close };
 }

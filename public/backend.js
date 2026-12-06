@@ -1,8 +1,10 @@
 // 연아샘 랭킹 — 데이터 규칙 (저장소 어댑터 위에서 돎: store-firebase.js 또는 store-mock.js)
-// 코인: 한 판 +1 · 게임 1등 신기록 +100 · 1코인 걸기(1% 99코인) · 매일 정오 투표 최다득표 -100
+// 코인: 한 판 +1 · 게임 1등 신기록 +100 · 1코인 걸기(1% 99코인) · 매일 정오 투표 최다득표 -100 · 대전(판돈 걸고 1등이 다 가져감)
 export const RULES = { play: 1, record: 100, bet: 1, jackpot: 99, odds: 100, penalty: 100 };
 export const NAME_MAX = 5;
-export const TEXT_MAX = 500;
+export const CHAT_MAX = 100;
+// 대전: 판돈은 들어갈 때 미리 냄(나가면 돌려받음), 1등이 판돈 합계를 가져감(동점이면 나눔)
+export const BATTLE = { stakes: [0, 5, 10, 30, 50, 100], max: 8, countdown: 4000, limit: 180000, grace: 8000, waitTTL: 30 * 60e3 };
 const GAMES = {
   busrank: 36000, tower: 5000, zodiac: 12, stairs: 100000, magpie: 100000, alarm: 100000,
   shuttle: 100000, coffee: 100000, acorn: 100000, numbers: 1000, stroop: 100000, rope: 100000,
@@ -11,7 +13,7 @@ const GAMES = {
 const PLAY_GAP = 3000;
 const MAX_PLAYERS = 30;
 const FEED_LEN = 40;
-const POSTS_LEN = 60;
+const ROOMS_LEN = 30;
 const KST = 9 * 3600e3;
 
 const fail = (code) => { const e = new Error(code); e.code = code; return e; };
@@ -47,12 +49,35 @@ function tally(votes) {
   return t;
 }
 
+// 방 상태: wait(모이는 중) → count(곧 시작) → play → done(결과) / gone(30분 넘게 안 시작한 방)
+function roomOf(id, r, now) {
+  const players = Object.entries(r.players || {}).filter(([, p]) => p && p.name).map(([uid, p]) => ({
+    uid, name: p.name, at: p.at || 0, score: Number(p.score) || 0, done: !!p.done, final: p.done ? Number(p.final) || 0 : null, started: !!p.started, claimed: !!p.claimed,
+  })).sort((a, b) => a.at - b.at);
+  const chat = Object.entries(r.chat || {}).filter(([, m]) => m && m.text).map(([mid, m]) => ({ id: mid, uid: m.uid, who: m.who, text: m.text, t: m.t || 0 })).sort((a, b) => a.t - b.t);
+  const result = r.result || null;
+  let phase = 'wait';
+  if (result) phase = 'done';
+  else if (r.state === 'play') phase = !(r.startAt > 0) || now < r.startAt ? 'count' : 'play';
+  else if (now - (r.at || 0) > BATTLE.waitTTL) phase = 'gone';
+  return { id, host: r.host, game: r.game, stake: Number(r.stake) || 0, at: r.at || 0, seed: r.seed || 0, startAt: r.startAt || 0, endAt: r.endAt || 0, phase, players, chat, result, pot: (Number(r.stake) || 0) * players.length };
+}
+function judge(room) {
+  const scores = Object.fromEntries(room.players.map((p) => [p.uid, p.done ? p.final : p.score]));
+  const top = Math.max(0, ...Object.values(scores));
+  const win = room.players.filter((p) => scores[p.uid] === top);
+  const pot = room.stake * room.players.length;
+  const each = Math.floor(pot / win.length);
+  const winners = Object.fromEntries(win.map((p, i) => [p.uid, each + (i === 0 ? pot - each * win.length : 0)]));
+  return { scores, winners, pot, top };
+}
+
 export function createBackend(store) {
   let me = null;
   let onState = () => {};
   let onStatus = () => {};
-  const raw = { players: null, best: null, feed: null, admins: null, posts: null, comments: null, votes: null, penalties: null };
-  const NEED = ['players', 'best', 'feed', 'posts', 'votes', 'penalties'];
+  const raw = { players: null, best: null, feed: null, admins: null, rooms: null, votes: null, penalties: null };
+  const NEED = ['players', 'best', 'feed', 'rooms', 'votes', 'penalties'];
   let state = null;
 
   function build() {
@@ -82,22 +107,18 @@ export function createBackend(store) {
     }
     players.sort((a, z) => z.coins - a.coins || z.firsts - a.firsts || a.at - z.at);
     const feed = Object.values(raw.feed || {}).filter((x) => x && x.t).sort((a, z) => z.t - a.t);
-    const cm = raw.comments || {};
-    const posts = Object.entries(raw.posts || {}).filter(([, p]) => p && p.text).map(([id, p]) => ({
-      id, uid: p.uid, who: p.who, text: p.text, t: p.t || 0,
-      likes: Object.keys(p.likes || {}), comments: Object.entries(cm[id] || {}).filter(([, c]) => c && c.text).map(([cid, c]) => ({ id: cid, ...c })).sort((a, b) => a.t - b.t),
-    })).sort((a, b) => b.t - a.t);
+    const rooms = Object.entries(raw.rooms || {}).filter(([, r]) => r && r.game && r.host).map(([id, r]) => roomOf(id, r, now)).sort((a, b) => b.at - a.at);
     const round = roundOf(now);
     const votes = (raw.votes || {})[round] || {};
     const vote = { round, closesAt: closeAt(round), tally: tally(votes), voters: Object.keys(votes).length, mine: me ? votes[me.key] || '' : '' };
-    state = { storage: store.kind, now, rules: RULES, players, best, feed, posts, vote, penalties: penLog, admins: raw.admins || {} };
+    state = { storage: store.kind, now, rules: RULES, players, best, feed, rooms, vote, penalties: penLog, admins: raw.admins || {} };
     return state;
   }
   let emitT = 0;
   const emit = () => {
     if (NEED.some((k) => raw[k] === null)) return;
     clearTimeout(emitT);
-    emitT = setTimeout(() => { onState(build()); settle(); }, 0);
+    emitT = setTimeout(() => { onState(build()); settle(); battleChores(); }, 0);
   };
 
   // 지난 회차 정산: 정오가 지난 뒤 처음 들어온 사람이 한 번만 기록 (penalties/<회차> 가 없을 때만)
@@ -123,6 +144,59 @@ export function createBackend(store) {
     } catch { /* 다음 기회에 */ } finally { settling = false; }
   }
 
+  // 대전 뒷정리: 결과 내기 · 내 몫 받기 · 오래된 대기방에서 돌려받기 (각자 자기 코인만 건드림)
+  let chores = false;
+  async function battleChores() {
+    if (chores || !me || !state) return;
+    chores = true;
+    try {
+      const now = store.now();
+      for (const room of state.rooms) {
+        const mine = room.players.find((p) => p.uid === me.key);
+        if (!mine) continue;
+        if (room.phase === 'play' && room.endAt > 0 && !room.result && (room.players.every((p) => p.done) || now > room.endAt + BATTLE.grace)) {
+          const j = judge(room);
+          const res = await store.tx(`rooms/${room.id}/result`, (cur) => (cur ? undefined : { scores: j.scores, winners: j.winners, pot: j.pot, at: now, by: me.key }));
+          if (res.committed && room.players.length > 1) {
+            const names = room.players.filter((p) => j.winners[p.uid]).map((p) => p.name);
+            await store.push('feed', { t: now, kind: 'battle', who: names.join(', '), game: room.game, value: j.top, coins: j.pot, n: room.players.length });
+          }
+        }
+        if (room.result && (room.result.winners || {})[me.key] && !mine.claimed) {
+          const share = Number(room.result.winners[me.key]) || 0;
+          const c = await store.tx(`rooms/${room.id}/players/${me.key}/claimed`, (cur) => (cur ? undefined : true));
+          if (c.committed && share > 0) await store.tx(`players/${me.key}/coins`, (v) => (v || 0) + share);
+        }
+        if (room.phase === 'gone') await leaveRoom(room).catch(() => {});
+      }
+    } catch { /* 다음 기회에 */ } finally { chores = false; }
+  }
+  async function pay(amount) {
+    if (!amount) return;
+    const uid = me.key;
+    const pen = ((state && state.players.find((p) => p.key === uid)) || {}).penalties || 0;
+    let broke = false;
+    const tx = await store.tx(`players/${uid}`, (p) => {
+      if (!p) return p;
+      if ((p.coins || 0) - pen * RULES.penalty < amount) { broke = true; return undefined; }
+      broke = false;
+      p.coins = p.coins - amount;
+      return p;
+    });
+    if (broke || !tx.committed) throw fail('no_coin');
+  }
+  const refund = (amount) => (amount ? store.tx(`players/${me.key}/coins`, (v) => (v || 0) + amount) : null);
+  async function leaveRoom(room) {
+    const uid = me.key;
+    const others = room.players.filter((p) => p.uid !== uid);
+    if (!others.length) await store.remove(`rooms/${room.id}`);
+    else if (room.host === uid) await store.update({ [`rooms/${room.id}/players/${uid}`]: null, [`rooms/${room.id}/host`]: others[0].uid });
+    else await store.remove(`rooms/${room.id}/players/${uid}`);
+    await refund(room.stake);
+  }
+  const roomById = (id) => { const r = state && state.rooms.find((x) => x.id === id); if (!r) throw fail('no_room'); return r; };
+  const myRoom = () => (state && me ? state.rooms.find((r) => ['wait', 'count', 'play'].includes(r.phase) && r.players.some((p) => p.uid === me.key)) : null);
+
   let readyDone;
   const ready = new Promise((ok) => { readyDone = ok; });
   let joining = false;
@@ -146,11 +220,17 @@ export function createBackend(store) {
     start(stateCb, statusCb) {
       onState = stateCb; onStatus = statusCb;
       const sub = (key, opts) => store.on(key, (v) => { if (v === undefined) { onStatus(false); return; } raw[key] = v || {}; emit(); }, opts);
-      sub('players'); sub('best'); sub('feed', { last: FEED_LEN }); sub('posts', { last: POSTS_LEN });
-      sub('comments'); sub('votes'); sub('penalties'); sub('admins');
+      sub('players'); sub('best'); sub('feed', { last: FEED_LEN }); sub('rooms', { last: ROOMS_LEN });
+      sub('votes'); sub('penalties'); sub('admins');
       store.onConnected((on) => onStatus(on));
       // 정오가 지나면 화면 회차 갱신 + 정산
       setInterval(() => { if (state && roundOf(store.now()) !== state.vote.round) emit(); }, 15000);
+      // 대전 카운트다운·제한 시간은 시간이 지나면 바뀌므로 1초마다 확인
+      setInterval(() => {
+        if (!state) return;
+        const now = store.now();
+        if (state.rooms.some((r) => (r.phase === 'count' && now >= r.startAt) || (r.phase === 'play' && now > r.endAt + BATTLE.grace) || (r.phase === 'wait' && now - r.at > BATTLE.waitTTL))) emit();
+      }, 1000);
     },
     async join(name, pin) {
       const nm = cleanName(name);
@@ -254,37 +334,62 @@ export function createBackend(store) {
       await store.set(`votes/${round}/${uid}`, target || null);
     },
 
-    // 커뮤니티
-    async post(text) {
-      const uid = myUid();
-      const t = String(text || '').trim().slice(0, TEXT_MAX);
+    // 대전
+    myRoom,
+    async createRoom(game, stake) {
+      if (!(game in GAMES)) throw fail('bad_game');
+      const st = Math.trunc(Number(stake));
+      if (!BATTLE.stakes.includes(st)) throw fail('bad_value');
+      myUid();
+      if (myRoom()) throw fail('in_room');
+      await pay(st);
+      const at = store.now();
+      try {
+        const id = await store.push('rooms', { host: me.key, game, stake: st, state: 'wait', at, players: { [me.key]: { name: me.name, at } } });
+        await store.push('feed', { t: at, kind: 'room', who: me.name, game, coins: st });
+        return id;
+      } catch (ex) { await refund(st); throw ex; }
+    },
+    async joinRoom(id) {
+      myUid();
+      const room = roomById(id);
+      if (room.players.some((p) => p.uid === me.key)) return;
+      if (myRoom()) throw fail('in_room');
+      if (room.phase !== 'wait') throw fail('started');
+      if (room.players.length >= BATTLE.max) throw fail('full');
+      await pay(room.stake);
+      try { await store.set(`rooms/${id}/players/${me.key}`, { name: me.name, at: store.now() }); } catch (ex) { await refund(room.stake); throw fail('started'); }
+    },
+    async leaveRoom(id) {
+      myUid();
+      const room = roomById(id);
+      if (!room.players.some((p) => p.uid === me.key)) return;
+      if (room.phase !== 'wait' && room.phase !== 'gone') throw fail('started');
+      await leaveRoom(room);
+    },
+    async startRoom(id) {
+      myUid();
+      const room = roomById(id);
+      if (room.host !== me.key) throw fail('not_host');
+      if (room.phase !== 'wait') throw fail('started');
+      if (room.players.length < 2) throw fail('alone');
+      const a = new Uint32Array(1); crypto.getRandomValues(a);
+      const startAt = store.now() + BATTLE.countdown;
+      await store.update({ [`rooms/${id}/seed`]: a[0], [`rooms/${id}/startAt`]: startAt, [`rooms/${id}/endAt`]: startAt + BATTLE.limit, [`rooms/${id}/state`]: 'play' });
+    },
+    // 게임을 연 순간 기록 (새로고침해서 다시 하기 방지)
+    async battleBegin(id) { myUid(); await store.set(`rooms/${id}/players/${me.key}/started`, true); },
+    async battleLive(id, v) { myUid(); await store.set(`rooms/${id}/players/${me.key}/score`, Math.max(0, Math.floor(Number(v) || 0))); },
+    async battleEnd(id, v) {
+      myUid();
+      const n = Math.max(0, Math.floor(Number(v) || 0));
+      await store.update({ [`rooms/${id}/players/${me.key}/score`]: n, [`rooms/${id}/players/${me.key}/final`]: n, [`rooms/${id}/players/${me.key}/done`]: true });
+    },
+    async chat(id, text) {
+      myUid();
+      const t = String(text || '').trim().slice(0, CHAT_MAX);
       if (!t) throw fail('empty');
-      await store.push('posts', { uid, who: me.name, text: t, t: store.now() });
-    },
-    async deletePost(id) {
-      const uid = myUid();
-      const p = (raw.posts || {})[id];
-      if (!p || (p.uid !== uid && !isAdmin(uid))) throw fail('not_mine');
-      await store.update({ [`posts/${id}`]: null, [`comments/${id}`]: null });
-    },
-    async like(id) {
-      const uid = myUid();
-      const p = (raw.posts || {})[id];
-      if (!p) return;
-      await store.set(`posts/${id}/likes/${uid}`, (p.likes || {})[uid] ? null : true);
-    },
-    async comment(postId, text) {
-      const uid = myUid();
-      const t = String(text || '').trim().slice(0, TEXT_MAX);
-      if (!t) throw fail('empty');
-      if (!(raw.posts || {})[postId]) throw fail('gone');
-      await store.push(`comments/${postId}`, { uid, who: me.name, text: t, t: store.now() });
-    },
-    async deleteComment(postId, id) {
-      const uid = myUid();
-      const c = ((raw.comments || {})[postId] || {})[id];
-      if (!c || (c.uid !== uid && !isAdmin(uid))) throw fail('not_mine');
-      await store.remove(`comments/${postId}/${id}`);
+      await store.push(`rooms/${id}/chat`, { uid: me.key, who: me.name, text: t, t: store.now() });
     },
 
     // 관리자: admins/<uid> = true 인 사람만 (Firebase 콘솔에서 직접 넣음)
@@ -302,11 +407,11 @@ export function createBackend(store) {
         for (const g of Object.keys(GAMES)) up[`best/${g}/${t}`] = null;
         await store.update(up);
       } else if (op === 'reset') {
-        const up = { best: null, feed: null, votes: null, penalties: null };
+        const up = { best: null, feed: null, votes: null, penalties: null, rooms: null };
         for (const k of Object.keys(pl)) Object.assign(up, { [`players/${k}/coins`]: 0, [`players/${k}/plays`]: 0, [`players/${k}/bets`]: 0 });
         await store.update(up);
       } else if (op === 'wipe') {
-        await store.update({ best: null, feed: null, players: null, names: null, votes: null, penalties: null, posts: null, comments: null });
+        await store.update({ best: null, feed: null, players: null, names: null, votes: null, penalties: null, rooms: null });
       } else throw fail('bad_op');
     },
     adminHelp: 'Firebase 콘솔 → Realtime Database → 데이터에서 admins 아래에 내 uid: true 를 넣으면 관리자가 돼요',

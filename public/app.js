@@ -2,7 +2,7 @@
 import { openGame } from './games.js';
 import { GAME_ICONS } from './icons.js';
 import { FIREBASE_CONFIG } from './config.js';
-import { createBackend, cleanName, NAME_MAX, TEXT_MAX } from './backend.js';
+import { createBackend, cleanName, NAME_MAX, CHAT_MAX, BATTLE } from './backend.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 function h(tag, props, ...kids) {
@@ -56,7 +56,7 @@ $('#logo').innerHTML = TOOTH;
 $('#logo').addEventListener('click', (e) => { const l = e.currentTarget; l.classList.remove('boing'); void l.getBoundingClientRect(); l.classList.add('boing'); });
 
 /* ================= 상태 ================= */
-const TABS = [['dash', '홈'], ['games', '게임'], ['vote', '투표'], ['board', '커뮤니티'], ['gacha', '뽑기']];
+const TABS = [['dash', '홈'], ['games', '게임'], ['vote', '투표'], ['battle', '대전'], ['gacha', '뽑기']];
 const S = {
   data: null,
   me: null, // { name, key }
@@ -65,12 +65,13 @@ const S = {
   msg: {},
   online: true,
   seenFeed: null,
-  seenPosts: null,
   gacha: { busy: false, last: null },
   joinMsg: '',
   playing: false,
   drafts: {},
-  open: {}, // 댓글 펼친 글
+  // 대전: 고른 게임·판돈, 연 게임, 마지막으로 들어갔던 방(결과 보여 주기용)
+  battle: { game: null, stake: 10, opened: {}, playing: '', handle: null, last: sess.get('rg:lastRoom') || '' },
+  gameHandle: null,
   busy: {},
   err: {},
 };
@@ -91,14 +92,14 @@ const ERR = {
   bad_value: '기록이 이상해요', bad_game: '없는 게임이에요', not_admin: '관리자가 아니에요', net: '인터넷 연결을 확인해 주세요',
   too_many: '시도가 너무 많아요. 잠시 뒤 다시 해 주세요', auth_off: 'Firebase에서 이메일/비밀번호 로그인을 켜 주세요',
   taken: '방금 다른 사람이 쓴 닉네임이에요', no_target: '그런 닉네임이 없어요', self_vote: '나는 뽑을 수 없어요',
-  empty: '내용을 적어 주세요', gone: '지워진 글이에요', not_mine: '내 글만 지울 수 있어요',
+  empty: '내용을 적어 주세요', no_room: '없어진 방이에요', in_room: '이미 들어가 있는 대전 방이 있어요', started: '이미 시작한 방이에요',
+  not_host: '방장만 시작할 수 있어요', alone: '2명 이상 모여야 시작해요',
 };
 const errText = (ex) => ERR[ex && ex.code] || '잠시 뒤 다시 해 주세요';
 
 function take(state) {
   if (!state) return;
   const prevFeed = S.seenFeed;
-  const prevPosts = S.seenPosts;
   S.data = state;
   S.me = backend.me();
   // 남이 만든 새 소식은 토스트로
@@ -106,16 +107,12 @@ function take(state) {
   if (prevFeed != null) {
     for (const ev of state.feed.filter((x) => x.t > prevFeed).reverse()) {
       if (S.me && ev.who === S.me.name) continue;
-      if (['record', 'jackpot', 'join', 'penalty'].includes(ev.kind)) toast(feedText(ev));
+      if (['record', 'jackpot', 'join', 'penalty', 'room', 'battle'].includes(ev.kind)) toast(feedText(ev));
     }
   }
   S.seenFeed = Math.max(prevFeed || 0, topFeed);
-  const topPost = state.posts[0] ? state.posts[0].t : 0;
-  if (prevPosts != null) {
-    for (const p of state.posts.filter((x) => x.t > prevPosts && x.uid !== myKey()).reverse()) toast(`<b>${esc(p.who)}</b>님 새 글 · ${esc(p.text.slice(0, 24))}${p.text.length > 24 ? '…' : ''}`);
-  }
-  S.seenPosts = Math.max(prevPosts || 0, topPost);
   render();
+  battleTick();
 }
 backend.start(take, (on) => { if (S.online !== on) { S.online = on; renderStatus(); } if (on) flushPend(); });
 backend.ready.then(() => { S.me = backend.me(); render(); });
@@ -156,7 +153,7 @@ function play(id) {
   const g = G[id];
   if (!g || !S.me) return;
   S.playing = true;
-  openGame(id, {
+  S.gameHandle = openGame(id, {
     onRunEnd: async (value) => {
       let text = '';
       try {
@@ -169,7 +166,7 @@ function play(id) {
       }
       S.msg[id] = text;
     },
-    onClose: () => { S.playing = false; render(); },
+    onClose: () => { S.playing = false; S.gameHandle = null; render(); },
   });
 }
 function runText(g, r) {
@@ -237,6 +234,8 @@ function feedText(ev) {
   const g = G[ev.game];
   if (ev.kind === 'join') return `<b>${esc(ev.who)}</b>님이 들어왔어요`;
   if (ev.kind === 'jackpot') return `<b>${esc(ev.who)}</b>님 코인 뽑기 1% 당첨 · +${ev.coins}코인`;
+  if (ev.kind === 'room') return `<b>${esc(ev.who)}</b>님이 대전 방을 열었어요 · ${esc(g ? g.name : '')} · 판돈 ${ev.coins}코인`;
+  if (ev.kind === 'battle') return `<b>${esc(ev.who)}</b>님 ${esc(g ? g.name : '')} 대전 승리 (${ev.n}명, ${esc(g ? g.fmt(ev.value) : ev.value)}) · +${ev.coins}코인`;
   if (ev.kind === 'penalty') return `<b>${esc(ev.who)}</b>님 정오 투표 최다득표 (${ev.votes}표) · -${ev.coins}코인`;
   if (ev.kind === 'record') return `<b>${esc(ev.who)}</b>님 ${esc(g ? g.name : '')} 1등 신기록 ${esc(g ? g.fmt(ev.value) : ev.value)}${ev.beat ? ` · ${esc(ev.beat)}님 제침` : ''} · +${ev.coins}코인`;
   return `<b>${esc(ev.who)}</b>님 ${esc(g ? g.name : '')} 내 신기록 ${esc(g ? g.fmt(ev.value) : ev.value)} · ${ev.rank}등`;
@@ -261,7 +260,7 @@ function rankRow(i, who, pts, sub, isMe, cls = '') {
 }
 // 입력 중이면 다시 그리기를 미뤘다가 손을 떼면 그림
 let dirty = false;
-const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin'); };
+const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin, .chat'); };
 document.addEventListener('focusout', () => setTimeout(() => { if (dirty && !typing()) render(); }, 0));
 function render() {
   renderStatus();
@@ -278,24 +277,23 @@ function render() {
   if (tab === 'dash') kids.push(...dashView());
   if (tab === 'games') kids.push(...gamesView());
   if (tab === 'vote') kids.push(...voteView());
-  if (tab === 'board') kids.push(...boardView());
+  if (tab === 'battle') kids.push(...battleView());
   if (tab === 'gacha') kids.push(gachaView());
   if (location.hash === '#admin') kids.push(adminCard());
-  setKids(main, kids);
+  setKids(main, kids.filter(Boolean));
 }
 // 같은 노드는 제자리에 두고(입력 중인 칸 포커스 유지) 나머지만 갈아끼움
 function setKids(box, kids) {
   for (const el of [...box.children]) if (!kids.includes(el)) el.remove();
   kids.forEach((k, i) => { if (box.children[i] !== k) box.insertBefore(k, box.children[i] || null); });
 }
-function setTab(id) { S.tab = id; sess.set('rg:tab', id); if (id === 'board' && S.data) store.set('rg:boardSeen', String(S.data.posts[0] ? S.data.posts[0].t : 0)); render(); }
+function setTab(id) { S.tab = id; sess.set('rg:tab', id); render(); }
 function tabsBar() {
   const d = S.data;
-  const seen = Number(store.get('rg:boardSeen')) || 0;
-  const newPosts = d ? d.posts.filter((p) => p.t > seen && p.uid !== myKey()).length : 0;
-  if (S.tab === 'board' && d && d.posts[0] && d.posts[0].t > seen) store.set('rg:boardSeen', String(d.posts[0].t));
   const noVote = d && S.me && !d.vote.mine;
-  const badge = { board: S.tab !== 'board' && newPosts ? String(newPosts) : '', vote: noVote ? '!' : '' };
+  const inRoom = backend.myRoom();
+  const open = d ? d.rooms.filter((r) => r.phase === 'wait' && !r.players.some((p) => p.uid === myKey())).length : 0;
+  const badge = { battle: inRoom ? '●' : open ? String(open) : '', vote: noVote ? '!' : '' };
   return h('div', { class: 'tabs', role: 'tablist', 'aria-label': '화면 고르기' }, ...TABS.map(([id, name]) =>
     h('button', { type: 'button', role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => setTab(id) }, name, badge[id] ? h('span', { class: 'tab-new' }, badge[id]) : null)));
 }
@@ -303,7 +301,7 @@ function tabsBar() {
 function draftInput(tag, key, props) {
   const el = h(tag, { ...props });
   el.value = S.drafts[key] || '';
-  el.addEventListener('input', () => { S.drafts[key] = el.value; const c = el.parentElement && el.parentElement.querySelector('.count'); if (c) c.textContent = `${el.value.length}/${TEXT_MAX}`; });
+  el.addEventListener('input', () => { S.drafts[key] = el.value; const c = el.parentElement && el.parentElement.querySelector('.count'); if (c) c.textContent = `${el.value.length}/${props.maxlength || ''}`; });
   return el;
 }
 
@@ -371,7 +369,7 @@ function voteMini() {
 }
 function feedCard() {
   const d = S.data;
-  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점' };
+  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리' };
   return h('section', { class: 'card2' },
     h('div', { class: 'card2-head' }, h('h3', {}, '실시간 소식')),
     d.feed.length ? h('ul', { class: 'feed' }, ...d.feed.slice(0, 20).map((ev) => {
@@ -434,46 +432,190 @@ function voteView() {
   return [card, hist];
 }
 
-/* ================= 커뮤니티 ================= */
-function boardView() {
+/* ================= 대전 ================= */
+// 내 방이 시작되면 대전 탭으로 옮기고, 시작 시각에 게임을 자동으로 엶. 제한 시간이 지나면 끝냄
+function battleTick() {
+  if (!S.data || !S.me) return;
+  const now = storeImpl.now();
+  const room = backend.myRoom();
+  if (room) {
+    if (S.battle.last !== room.id) { S.battle.last = room.id; sess.set('rg:lastRoom', room.id); }
+    const meP = room.players.find((p) => p.uid === myKey());
+    if ((room.phase === 'count' || room.phase === 'play') && meP && !meP.done && S.tab !== 'battle' && !S.battle.playing) setTab('battle');
+    if (room.phase === 'play' && meP && !meP.done && !S.battle.opened[room.id] && !S.battle.playing) {
+      // 새로고침 등으로 이미 연 적이 있으면 다시 하기 대신 지금 점수로 끝냄
+      if (meP.started) { S.battle.opened[room.id] = true; backend.battleEnd(room.id, meP.score).catch(() => {}); }
+      else if (now < room.endAt) openBattle(room);
+    }
+    if (S.battle.handle && S.battle.playing === room.id && room.phase === 'play' && now > room.endAt) S.battle.handle.end();
+  }
+}
+setInterval(battleTick, 250);
+// 카운트다운 숫자는 따로 1초마다 (전체를 다시 그리지 않음)
+setInterval(() => { for (const el of document.querySelectorAll('[data-count]')) el.textContent = String(Math.max(1, Math.ceil((Number(el.dataset.count) - storeImpl.now()) / 1000))); }, 200);
+
+function openBattle(room) {
+  S.battle.opened[room.id] = true;
+  if (S.gameHandle) S.gameHandle.close();
+  S.playing = true;
+  S.battle.playing = room.id;
+  backend.battleBegin(room.id).catch(() => {});
+  S.battle.handle = openGame(room.game, {
+    battle: {
+      seed: room.seed,
+      onLive: (v) => backend.battleLive(room.id, v).catch(() => {}),
+      onEnd: (v) => backend.battleEnd(room.id, v).catch(() => {}),
+    },
+    // 대전 판도 평소 랭킹에 같이 올라감 (+1코인, 1등 신기록이면 +100)
+    onRunEnd: (value) => backend.score(room.game, value).catch(() => {}),
+    onClose: () => { S.playing = false; S.battle.playing = ''; S.battle.handle = null; render(); },
+  });
+}
+
+function battleView() {
   const d = S.data;
-  const ta = draftInput('textarea', 'post', { class: 'field ta', maxlength: TEXT_MAX, rows: 3, placeholder: '아무 얘기나 남겨 보세요' });
-  const compose = h('section', { class: 'card2 compose' },
-    h('div', { class: 'card2-head' }, h('h3', {}, '커뮤니티'), h('span', { class: 'muted' }, `${d.posts.length}개의 글`)),
-    ta,
-    h('div', { class: 'row end' },
-      h('span', { class: 'count muted' }, `${(S.drafts.post || '').length}/${TEXT_MAX}`),
-      h('button', { type: 'button', class: 'btn sun', disabled: !!S.busy.post, onclick: () => act('post', async () => { await backend.post(S.drafts.post); S.drafts.post = ''; }) }, S.busy.post ? '올리는 중…' : '올리기')),
-    S.err.post ? h('p', { class: 'g-msg bad' }, S.err.post) : null);
-  const posts = d.posts.map((p) => postCard(p));
-  return [compose, ...(posts.length ? posts : [h('p', { class: 'muted center' }, '첫 글을 남겨 보세요')])];
+  const room = backend.myRoom();
+  if (room) return roomView(room);
+  const last = S.battle.last && d.rooms.find((r) => r.id === S.battle.last && r.phase === 'done');
+  if (last) return [resultCard(last)];
+  return lobbyView();
 }
-function postCard(p) {
-  const mineP = p.uid === myKey();
-  const liked = p.likes.includes(myKey());
-  const open = S.open[p.id] || p.comments.length <= 2;
-  const ck = `c:${p.id}`;
-  const input = draftInput('input', ck, { class: 'field sm', maxlength: TEXT_MAX, placeholder: '댓글 달기' });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendComment(p.id); } });
-  const shown = open ? p.comments : p.comments.slice(-2);
-  return h('article', { class: 'card2 post' },
-    h('header', { class: 'p-head' }, h('span', { class: 'p-av' }, toothSvg()), h('b', {}, p.who), h('span', { class: 'tm' }, ago(p.t)),
-      mineP ? h('button', { type: 'button', class: 'linkbtn p-del', onclick: () => { if (confirm('이 글을 지울까요?')) act(`d:${p.id}`, () => backend.deletePost(p.id)); } }, '삭제') : null),
-    h('p', { class: 'p-text' }, p.text),
-    h('div', { class: 'p-acts' },
-      h('button', { type: 'button', class: 'pill' + (liked ? ' on' : ''), 'aria-pressed': String(liked), onclick: () => act(`l:${p.id}`, () => backend.like(p.id)) }, `♥ ${p.likes.length}`),
-      h('span', { class: 'muted' }, `댓글 ${p.comments.length}`),
-      !open ? h('button', { type: 'button', class: 'linkbtn', onclick: () => { S.open[p.id] = true; render(); } }, `이전 댓글 ${p.comments.length - 2}개 보기`) : null),
-    shown.length ? h('ul', { class: 'cmts' }, ...shown.map((c) => h('li', {},
-      h('b', {}, c.who), h('span', { class: 'c-text' }, c.text), h('span', { class: 'tm' }, ago(c.t)),
-      c.uid === myKey() ? h('button', { type: 'button', class: 'x', 'aria-label': '댓글 지우기', onclick: () => act(`dc:${c.id}`, () => backend.deleteComment(p.id, c.id)) }, '×') : null))) : null,
-    h('div', { class: 'c-new' }, input, h('button', { type: 'button', class: 'btn small', disabled: !!S.busy[ck], onclick: () => sendComment(p.id) }, '등록')),
-    S.err[ck] ? h('p', { class: 'g-msg bad' }, S.err[ck]) : null);
+function lobbyView() {
+  const d = S.data;
+  const me = mine();
+  const gid = G[S.battle.game] ? S.battle.game : S.pick;
+  const g = G[gid];
+  const st = S.battle.stake;
+  const sel = h('select', { class: 'field', 'aria-label': '게임 고르기', onchange: (e) => { S.battle.game = e.target.value; render(); } },
+    ...GAMES.map((x) => h('option', { value: x.id, selected: x.id === gid }, x.name)));
+  const poor = me && me.coins < st;
+  const make = h('section', { class: 'card2 gen' },
+    h('div', { class: 'card2-head' }, h('h3', {}, '대전 방 만들기'), h('span', { class: 'chip-s' }, `최대 ${BATTLE.max}명`)),
+    h('p', { class: 'muted' }, '같은 게임, 같은 판으로 동시에 한 판! 판돈은 들어갈 때 내고, 1등이 판돈을 모두 가져가요. 동점이면 나눠요.'),
+    h('label', {}, '게임', sel),
+    h('p', { class: 'muted small' }, icon(g.icon), ` ${g.desc}`),
+    h('div', {}, h('span', { class: 'lbl' }, '판돈'),
+      h('div', { class: 'stakes', role: 'radiogroup', 'aria-label': '판돈' }, ...BATTLE.stakes.map((v) =>
+        h('button', { type: 'button', role: 'radio', 'aria-checked': String(v === st), class: 'stake' + (v === st ? ' on' : ''), onclick: () => { S.battle.stake = v; render(); } }, v ? `${v}` : '0')))),
+    h('button', { class: 'btn sun big', type: 'button', disabled: !!S.busy.mk || poor, onclick: () => act('mk', () => backend.createRoom(gid, st)) },
+      poor ? '코인이 모자라요' : S.busy.mk ? '만드는 중…' : st ? `방 만들기 · 판돈 ${st}코인` : '방 만들기 · 판돈 없이'),
+    S.err.mk ? h('p', { class: 'g-msg bad' }, S.err.mk) : null);
+  const open = d.rooms.filter((r) => r.phase === 'wait');
+  const list = h('section', { class: 'card2' },
+    h('div', { class: 'card2-head' }, h('h3', {}, '열린 방'), h('span', { class: 'muted' }, `${open.length}개`)),
+    S.err.jn ? h('p', { class: 'g-msg bad' }, S.err.jn) : null,
+    open.length ? h('ul', { class: 'rooms' }, ...open.map((r) => {
+      const host = r.players.find((p) => p.uid === r.host);
+      const full = r.players.length >= BATTLE.max;
+      const cant = me && me.coins < r.stake;
+      return h('li', {},
+        icon(G[r.game].icon),
+        h('span', { class: 'r-t' }, h('b', {}, G[r.game].name), h('span', { class: 'muted' }, `${host ? host.name : '?'} 방 · ${r.players.length}/${BATTLE.max}명 · ${r.players.map((p) => p.name).join(', ')}`)),
+        h('span', { class: 'r-stake' }, r.stake ? `${r.stake}코인` : '무료'),
+        h('button', { type: 'button', class: 'btn sun small', disabled: full || cant || !!S.busy.jn, onclick: () => act('jn', () => backend.joinRoom(r.id)) }, full ? '꽉 참' : cant ? '코인 부족' : '입장'));
+    })) : h('p', { class: 'muted' }, '열린 방이 없어요. 방을 만들어 친구들을 불러 보세요!'));
+  const done = d.rooms.filter((r) => r.phase === 'done' && r.players.length > 1).slice(0, 8);
+  const hist = done.length ? h('section', { class: 'card2' },
+    h('div', { class: 'card2-head' }, h('h3', {}, '최근 대전')),
+    h('ul', { class: 'feed' }, ...done.map((r) => {
+      const w = r.players.filter((p) => (r.result.winners || {})[p.uid]).map((p) => p.name);
+      return h('li', { class: 'battle' }, h('span', { class: 'ic' }, '승리'),
+        h('span', {}, `${w.join(', ')} · ${G[r.game].name} · ${r.players.length}명 · +${r.result.pot}코인`), h('span', { class: 'tm' }, ago(r.result.at || r.at)));
+    }))) : null;
+  return [make, list, hist];
 }
-function sendComment(id) {
-  const ck = `c:${id}`;
-  act(ck, async () => { await backend.comment(id, S.drafts[ck]); S.drafts[ck] = ''; S.open[id] = true; });
-  document.activeElement && document.activeElement.blur && document.activeElement.blur();
+
+function roomView(room) {
+  const g = G[room.game];
+  const now = storeImpl.now();
+  const isHost = room.host === myKey();
+  const meP = room.players.find((p) => p.uid === myKey());
+  const head = h('section', { class: 'card2 gen room-head' },
+    h('div', { class: 'card2-head' }, h('h3', {}, icon(g.icon), g.name), h('span', { class: 'chip-s' }, room.stake ? `판돈 ${room.stake} · 상금 ${room.pot}코인` : '판돈 없음')),
+    h('p', { class: 'muted' }, g.desc));
+  if (room.phase === 'wait') {
+    head.append(...[
+      h('p', { class: 'muted small' }, `${room.players.length}/${BATTLE.max}명 · 시작하면 ${BATTLE.countdown / 1000}초 뒤 모두 같은 판으로 동시에 시작 · 한 판만 · 최대 ${BATTLE.limit / 60000}분`),
+      isHost
+        ? h('button', { type: 'button', class: 'btn sun big', disabled: room.players.length < 2 || !!S.busy.rs, onclick: () => act('rs', () => backend.startRoom(room.id)) }, room.players.length < 2 ? '한 명 더 들어오면 시작할 수 있어요' : `${room.players.length}명으로 시작하기`)
+        : h('p', { class: 'g-msg' }, '방장이 시작하면 바로 게임이 열려요'),
+      h('button', { type: 'button', class: 'btn', disabled: !!S.busy.lv, onclick: () => act('lv', () => backend.leaveRoom(room.id)) }, room.stake ? `나가기 (판돈 ${room.stake}코인 돌려받기)` : '나가기'),
+      S.err.rs ? h('p', { class: 'g-msg bad' }, S.err.rs) : null,
+      S.err.lv ? h('p', { class: 'g-msg bad' }, S.err.lv) : null].filter(Boolean));
+    return [head, crowdCard(room), chatCard(room)];
+  }
+  if (room.phase === 'count') {
+    head.append(h('div', { class: 'countdown' }, h('b', { 'data-count': room.startAt }, String(Math.max(1, Math.ceil((room.startAt - now) / 1000)))), h('span', {}, '곧 시작해요! 준비하세요')));
+    return [head, crowdCard(room)];
+  }
+  // 진행 중: 실시간 점수
+  const rows = room.players.slice().sort((a, b) => b.score - a.score || a.at - b.at);
+  head.append(...[
+    h('p', { class: 'vt-left' }, '남은 시간 ', h('b', { 'data-left': room.endAt }, left(room.endAt - now)), ` · 끝난 사람 ${room.players.filter((p) => p.done).length}/${room.players.length}`),
+    h('ol', { class: 'board' }, ...rows.map((p, i) => rankRow(i, p.name, g.fmt(p.score), p.done ? '끝' : '하는 중…', p.uid === myKey()))),
+    meP && !meP.done && !meP.started && !S.battle.playing ? h('button', { type: 'button', class: 'btn sun big', onclick: () => openBattle(room) }, '지금 시작') : null,
+    meP && meP.done ? h('p', { class: 'g-msg' }, '내 판은 끝났어요. 모두 끝나거나 시간이 다 되면 결과가 나와요') : null].filter(Boolean));
+  return [head];
+}
+
+// 참가자 줄: 이빨 얼굴 위에 방금 한 말이 말풍선으로 떠요
+function crowdCard(room) {
+  const now = storeImpl.now();
+  const lastSaid = {};
+  for (const m of room.chat) lastSaid[m.uid] = m;
+  return h('section', { class: 'card2 stage' },
+    h('ul', { class: 'seats' }, ...room.players.map((p) => {
+      const m = lastSaid[p.uid];
+      const age = m ? (now - m.t) / 1000 : 99;
+      return h('li', { class: p.uid === myKey() ? 'me' : '' },
+        m && age < 8 ? h('span', { class: 'say', style: `animation-delay:-${age.toFixed(2)}s` }, m.text) : null,
+        toothSvg(),
+        h('b', {}, p.name, p.uid === room.host ? h('em', {}, '방장') : null));
+    })));
+}
+
+// 대기실 채팅: 칸과 목록은 방마다 한 번만 만들고 새 말만 붙임 (입력 중 포커스 유지)
+function chatCard(room) {
+  let c = cache.chat;
+  if (!c || c.id !== room.id) {
+    const input = h('input', { class: 'field', maxlength: CHAT_MAX, enterkeyhint: 'send', autocomplete: 'off', placeholder: '대화하기' });
+    const log = h('ul', { class: 'chatlog', 'aria-live': 'polite' });
+    const send = async () => {
+      const t = input.value.trim();
+      if (!t || c.sending) return;
+      c.sending = true;
+      try { await backend.chat(room.id, t); input.value = ''; } catch (ex) { toast(esc(errText(ex))); }
+      c.sending = false;
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } });
+    const form = h('form', { class: 'chat-in', onsubmit: (e) => { e.preventDefault(); send(); input.focus(); } }, input, h('button', { type: 'submit', class: 'btn sun' }, '보내기'));
+    c = cache.chat = { id: room.id, log, input, msgs: {}, el: h('section', { class: 'card2 chat' }, h('div', { class: 'card2-head' }, h('h3', {}, '대기실 수다')), log, form) };
+  }
+  const nearBottom = c.log.scrollHeight - c.log.scrollTop - c.log.clientHeight < 40;
+  const items = room.chat.slice(-80).map((m) => {
+    if (!c.msgs[m.id]) {
+      const mineM = m.uid === myKey();
+      c.msgs[m.id] = h('li', { class: mineM ? 'mine' : '' }, mineM ? null : h('span', { class: 'who' }, m.who), h('span', { class: 'msg' }, m.text));
+    }
+    return c.msgs[m.id];
+  });
+  setKids(c.log, items.length ? items : [c.empty || (c.empty = h('li', { class: 'none' }, '아직 조용해요. 먼저 말을 걸어 보세요'))]);
+  if (nearBottom || !c.scrolled) { c.log.scrollTop = c.log.scrollHeight; c.scrolled = true; }
+  return c.el;
+}
+
+function resultCard(room) {
+  const g = G[room.game];
+  const r = room.result;
+  const scores = r.scores || {};
+  const rows = room.players.slice().sort((a, b) => (scores[b.uid] || 0) - (scores[a.uid] || 0) || a.at - b.at);
+  const won = Number((r.winners || {})[myKey()]) || 0;
+  const net = won - room.stake;
+  return h('section', { class: 'card2 gen result' },
+    h('div', { class: 'card2-head' }, h('h3', {}, icon(g.icon), `${g.name} 대전 결과`), h('span', { class: 'chip-s' }, `상금 ${r.pot}코인`)),
+    h('p', { class: 'big-res ' + (net > 0 ? 'win' : net < 0 ? 'lose' : '') }, won ? (net > 0 ? `승리! +${net}코인` : `무승부 · 판돈 돌려받음`) : room.stake ? `아쉬워요 · -${room.stake}코인` : '아쉬워요'),
+    h('ol', { class: 'board' }, ...rows.map((p, i) => rankRow(i, p.name, g.fmt(scores[p.uid] || 0), (r.winners || {})[p.uid] ? `+${r.winners[p.uid]}코인` : '', p.uid === myKey()))),
+    h('button', { type: 'button', class: 'btn sun big', onclick: () => { S.battle.last = ''; sess.set('rg:lastRoom', ''); render(); } }, '확인'));
 }
 
 function gachaView() {
@@ -512,8 +654,8 @@ function adminCard() {
       h('button', { class: 'btn', type: 'button', onclick: () => run('coins', { target: who.value, amount: amt.value }) }, '코인 주기/빼기'),
       h('button', { class: 'btn danger', type: 'button', onclick: () => run('kick', { target: who.value }, `${who.value} 님과 기록을 지울까요?`) }, '참가자 지우기')),
     h('div', { class: 'row' },
-      h('button', { class: 'btn danger', type: 'button', onclick: () => run('reset', {}, '모든 기록·코인·투표를 0으로 돌릴까요? (참가자·글은 남음)') }, '시즌 초기화'),
-      h('button', { class: 'btn danger', type: 'button', onclick: () => run('wipe', {}, '참가자·글까지 전부 지울까요?') }, '전부 지우기')),
+      h('button', { class: 'btn danger', type: 'button', onclick: () => run('reset', {}, '모든 기록·코인·투표·대전 방을 0으로 돌릴까요? (참가자는 남음)') }, '시즌 초기화'),
+      h('button', { class: 'btn danger', type: 'button', onclick: () => run('wipe', {}, '참가자·대전 방까지 전부 지울까요?') }, '전부 지우기')),
     out));
 }
 addEventListener('hashchange', () => { cache.admin = null; render(); });

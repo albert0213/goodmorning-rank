@@ -2,11 +2,14 @@
 
 const INK = '#111111';
 const SUN = '#FCEA2B';
+// 대전에서는 같은 씨앗(seed)으로 모두 같은 판이 나오게 함
+let RNG = Math.random;
+function seeded(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const MOUTH = '#EA5A47';
 const WHITE = '#FFFFFF';
 const FONT = '"S-Core Dream", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const rand = (a, b) => a + Math.random() * (b - a);
+const rand = (a, b) => a + RNG() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const P_TOOTH = new Path2D('M50 22 C42 12 20 8 15 26 C11 40 18 52 22 62 C26 74 25 90 33 92 C41 94 42 76 45 70 C47 65 53 65 55 70 C58 76 59 94 67 92 C75 90 74 74 78 62 C82 52 89 40 85 26 C80 8 58 12 50 22 Z');
@@ -289,12 +292,12 @@ function makeDodge(api, { endless = false } = {}) {
   function move(d) { player.lane = clamp(player.lane + d, 0, 2); }
   // 버스를 한 줄씩 내려보낸다. 줄마다 빈 차선이 반드시 있고, 빈 차선은 직전 줄에서 한 칸 이내로만 옮겨 간다.
   function spawnRow(p) {
-    const free = clamp(lastFree + Math.floor(Math.random() * 3) - 1, 0, 2);
+    const free = clamp(lastFree + Math.floor(RNG() * 3) - 1, 0, 2);
     lastFree = free;
     const others = [0, 1, 2].filter((l) => l !== free);
-    const lanes = Math.random() < 0.3 + p * 0.35 ? others : [others[Math.floor(Math.random() * 2)]];
+    const lanes = RNG() < 0.3 + p * 0.35 ? others : [others[Math.floor(RNG() * 2)]];
     for (const lane of lanes) {
-      const kind = BUS_KINDS[Math.floor(Math.random() * BUS_KINDS.length)];
+      const kind = BUS_KINDS[Math.floor(RNG() * BUS_KINDS.length)];
       const h = laneW * kind.len;
       buses.push({ lane, kind, x: laneX(lane), y: -h - 10, w: laneW * 0.72, h });
     }
@@ -443,7 +446,7 @@ function makeCatch(api) {
     }
     items.push({
       clock, s, x, y: -s, vy, rot: rand(-0.3, 0.3), vr: rand(-1.6, 1.6),
-      c: GIFT_COLORS[Math.floor(Math.random() * GIFT_COLORS.length)],
+      c: GIFT_COLORS[Math.floor(RNG() * GIFT_COLORS.length)],
     });
     return x;
   }
@@ -451,8 +454,8 @@ function makeCatch(api) {
   function spawn() {
     const d = Math.min(1, caught / GOAL);
     const c = 0.24 + d * 0.14;
-    if (Math.random() < 1 - c) drop(false, d);
-    if (Math.random() < c * 2) drop(true, d);
+    if (RNG() < 1 - c) drop(false, d);
+    if (RNG() < c * 2) drop(true, d);
   }
   function update(dt) {
     const d = Math.min(1, caught / GOAL);
@@ -607,7 +610,7 @@ function makeStars(api) {
     const top = H * 0.16;
     const span = H * 0.62;
     stars = STAR_LAYOUT.map(([x, y]) => ({ x: W * 0.08 + x * W * 0.84, y: top + (y - 0.2) * span * 1.5, lit: 0 }));
-    twinkles = Array.from({ length: 46 }, () => ({ x: Math.random() * W, y: Math.random() * H * 0.9, r: rand(0.6, 1.8), p: rand(0, 6) }));
+    twinkles = Array.from({ length: 46 }, () => ({ x: RNG() * W, y: RNG() * H * 0.9, r: rand(0.6, 1.8), p: rand(0, 6) }));
     stage = saved() >= 1 ? saved() : 1;
     runBest = 0;
     seq = newSeq(START + stage - 1);
@@ -621,12 +624,12 @@ function makeStars(api) {
   function newSeq(len) {
     const out = [];
     while (out.length < len) {
-      const n = Math.floor(Math.random() * stars.length);
+      const n = Math.floor(RNG() * stars.length);
       if (out.length && n === out[out.length - 1]) continue; // 같은 별 연속은 빼서 깜빡임이 구분되게
       out.push(n);
     }
     // 직전 단계 순서의 앞부분을 그대로 이어 쓰지 않게 첫 별을 다르게 한다
-    if (seq && seq.length && out[0] === seq[0]) out[0] = (out[0] + 1 + Math.floor(Math.random() * (stars.length - 2))) % stars.length;
+    if (seq && seq.length && out[0] === seq[0]) out[0] = (out[0] + 1 + Math.floor(RNG() * (stars.length - 2))) % stars.length;
     if (out[1] === out[0]) out[1] = (out[1] + 1) % stars.length;
     return out;
   }
@@ -749,7 +752,7 @@ function makeStairs(api) {
     while (steps.length < n) {
       const last = steps[steps.length - 1];
       const prev = steps.length > 1 ? last - steps[steps.length - 2] : 1;
-      const dir = Math.random() < 0.68 ? prev : -prev;
+      const dir = RNG() < 0.68 ? prev : -prev;
       steps.push(last + dir);
     }
   }
@@ -996,11 +999,11 @@ function makeAlarm(api) {
   // 끈 수가 늘수록 더 짧게 울리고 더 자주, 여러 개가 한꺼번에 나온다 (울리는 시간은 처음 버전의 1/1.3)
   const ringDur = () => Math.max(0.48, (1.7 - off * 0.016) / 1.3);
   const gapDur = () => Math.max(0.3, 0.82 - off * 0.008);
-  const burst = () => 1 + (Math.random() < Math.min(0.8, 0.4 + off * 0.01) ? 1 : 0) + (Math.random() < Math.min(0.55, Math.max(0, (off - 15) * 0.012)) ? 1 : 0) + (Math.random() < Math.min(0.35, Math.max(0, (off - 40) * 0.008)) ? 1 : 0);
+  const burst = () => 1 + (RNG() < Math.min(0.8, 0.4 + off * 0.01) ? 1 : 0) + (RNG() < Math.min(0.55, Math.max(0, (off - 15) * 0.012)) ? 1 : 0) + (RNG() < Math.min(0.35, Math.max(0, (off - 40) * 0.008)) ? 1 : 0);
   function spawn() {
     const free = slots.map((_, i) => i).filter((i) => !alarms.some((a) => a.slot === i));
     if (!free.length) return;
-    const slot = free[Math.floor(Math.random() * free.length)];
+    const slot = free[Math.floor(RNG() * free.length)];
     alarms.push({ slot, left: ringDur(), dur: ringDur(), pop: 0 });
   }
   function hit(i) {
@@ -1290,7 +1293,7 @@ function makeAcorn(api) {
     px += (tx - px) * Math.min(1, dt * 16);
     spawnT -= dt;
     if (spawnT <= 0) {
-      const n = 1 + (Math.random() < Math.min(0.6, dodged * 0.012) ? 1 : 0);
+      const n = 1 + (RNG() < Math.min(0.6, dodged * 0.012) ? 1 : 0);
       for (let i = 0; i < n; i++) items.push({ x: rand(16, W - 16), y: -20, vy: H * (0.38 + Math.min(0.9, dodged * 0.012)) * rand(0.85, 1.2), r: rand(11, 15), rot: rand(0, 6) });
       spawnT = Math.max(0.16, 0.62 - dodged * 0.006) * rand(0.7, 1.2);
     }
@@ -1417,8 +1420,8 @@ function makeStroop(api) {
   const COLS = [['노랑', '#E8C400'], ['빨강', '#E5483B'], ['파랑', '#2F6FDB'], ['초록', '#2E9E5B']];
   let W, H, word, ink, left, limit, score, life, floats, btns, flash;
   function nextQ() {
-    word = Math.floor(Math.random() * 4);
-    do { ink = Math.floor(Math.random() * 4); } while (ink === word && Math.random() < 0.85);
+    word = Math.floor(RNG() * 4);
+    do { ink = Math.floor(RNG() * 4); } while (ink === word && RNG() < 0.85);
     limit = Math.max(0.85, 2.6 - score * 0.045);
     left = limit;
   }
@@ -1603,7 +1606,7 @@ function makeLift(api) {
 function makeSnake(api) {
   let W, H, cols, rows, cell, ox, oy, body, dir, nextDir, food, eaten, stepT, floats, dead, swipe;
   function place() {
-    do { food = { x: Math.floor(Math.random() * cols), y: Math.floor(Math.random() * rows) }; } while (body.some((b) => b.x === food.x && b.y === food.y));
+    do { food = { x: Math.floor(RNG() * cols), y: Math.floor(RNG() * rows) }; } while (body.some((b) => b.x === food.x && b.y === food.y));
   }
   function reset() {
     ({ W, H } = api);
@@ -1825,7 +1828,7 @@ function makeMorning(api) {
     return false;
   }
   function fill() {
-    do grid = Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => 1 + Math.floor(Math.random() * 9)));
+    do grid = Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => 1 + Math.floor(RNG() * 9)));
     while (!hasMove());
   }
   function reset() {
@@ -1980,7 +1983,8 @@ export const GAMES = {
   zodiac: { title: '별 잇기', goal: '반짝인 순서 기억하기', how: '반짝인 순서대로 별 탭 · 틀리면 그 단계부터 다시', win: '별 잇기 12단계 완성', lose: '순서 틀림', make: makeStars },
 };
 
-export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = null } = {}) {
+// battle: { seed, onLive(n), onEnd(n) } → 시작 화면 없이 바로 한 판만, 점수를 실시간으로 알려 줌
+export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = null, battle = null } = {}) {
   const def = GAMES[kind];
   const root = document.createElement('div');
   root.className = 'game';
@@ -2027,7 +2031,11 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
     runReported = true;
     const best = game.runBest ? game.runBest() : 0;
     if (best > 0 && onRunEnd) onRunEnd(best);
+    if (battle && battle.onEnd) battle.onEnd(best);
   }
+  let timeUp = false;
+  let liveT = 0;
+  let liveV = -1;
   function resize() {
     const r = stage.getBoundingClientRect();
     const dpr = Math.min(2, devicePixelRatio || 1);
@@ -2059,6 +2067,12 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
       layer.append(button(note ? '이어서 시작' : '시작', 'sun big', start));
       if (note && game.restart) layer.append(button('처음부터', '', () => { game.restart(); start(); }));
       setTimeout(() => layer.querySelector('button')?.focus(), 30);
+    } else if (battle) {
+      h3.textContent = timeUp ? '시간 끝!' : phase === 'clear' ? def.win : def.lose;
+      p.textContent = lastScore;
+      const n = document.createElement('p'); n.className = 'game-note'; n.textContent = '대전은 한 판만! 다른 사람이 끝나면 결과가 나와요';
+      layer.append(h3, p, n, button('결과 보러 가기', 'sun big', close));
+      setTimeout(() => layer.querySelector('button')?.focus(), 30);
     } else if (phase === 'over') {
       h3.textContent = def.lose;
       p.textContent = lastScore;
@@ -2076,6 +2090,7 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
   }
   function start() {
     resize();
+    if (battle) RNG = seeded(battle.seed >>> 0);
     game.reset();
     runReported = false;
     phase = 'play';
@@ -2086,6 +2101,7 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (phase === 'play') game.update(dt);
+    if (battle && battle.onLive && phase === 'play' && now - liveT > 700) { liveT = now; const v = game.runBest ? game.runBest() : 0; if (v !== liveV) { liveV = v; battle.onLive(v); } }
     ctx.clearRect(0, 0, api.W, api.H);
     game.draw(ctx, phase === 'play' ? dt : 0);
     raf = requestAnimationFrame(loop);
@@ -2116,6 +2132,7 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
     removeEventListener('keyup', onKey);
     root.remove();
     document.documentElement.style.overflow = prevOverflow;
+    RNG = Math.random;
     if (onClose) onClose(phase === 'clear');
   }
   for (const b of root.querySelectorAll('.game-pad button')) {
@@ -2129,9 +2146,10 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
   resize();
   game.reset();
   api.score('');
-  showLayer();
+  if (battle) start(); else showLayer();
   raf = requestAnimationFrame(loop);
   // 로컬 개발 서버에서만 자동 검증용 손잡이를 연다
   if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__game = { win: () => api.end(true), lose: () => api.end(false), state: () => game.debug?.(), phase: () => phase, drop: () => game.down?.(0, 0), down: (x, y) => game.down?.(x, y), move: (x, y = 0) => game.move?.(x, y, true), up: (x, y) => game.up?.(x, y), key: (k, d = true) => game.key?.(k, d, false), nudge: (d) => game.nudge?.(d), skip: (t) => game.skip?.(t) };
-  return { close };
+  // 대전 시간이 다 되면 밖에서 끝냄
+  return { close, end: () => { if (phase === 'play') { timeUp = true; api.end(false); } }, phase: () => phase };
 }

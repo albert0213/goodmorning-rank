@@ -1,7 +1,9 @@
 {
   "rules": {
     ".read": true,
-    "admins": { ".write": false },
+    "admins": {
+      ".write": false
+    },
     "names": {
       ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
       "$key": {
@@ -47,26 +49,46 @@
         ".validate": "newData.hasChildren(['total', 'at', 'by']) && newData.child('by').val() === auth.uid"
       }
     },
-    "posts": {
+    "rooms": {
       ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
       "$id": {
-        ".write": "auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid && root.child('players').child(auth.uid).exists()) || (data.child('uid').val() === auth.uid && !newData.exists()))",
-        ".validate": "newData.hasChildren(['uid', 'who', 'text', 't']) && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 500",
-        "likes": {
+        ".write": "auth != null && ((!data.exists() && newData.child('host').val() === auth.uid && root.child('players').child(auth.uid).exists()) || (!newData.exists() && data.child('host').val() === auth.uid && data.child('state').val() === 'wait'))",
+        ".validate": "newData.hasChildren(['host', 'game', 'stake', 'state', 'at']) && newData.child('game').isString() && newData.child('stake').isNumber() && newData.child('stake').val() >= 0 && newData.child('stake').val() <= 100",
+        "host": {
+          ".write": "auth != null && data.val() === auth.uid",
+          ".validate": "newData.isString() && newData.parent().child('players').child(newData.val()).exists()"
+        },
+        "state": {
+          ".write": "auth != null && data.parent().child('host').val() === auth.uid && data.parent().child('state').val() === 'wait'",
+          ".validate": "newData.val() === data.val() || (!data.exists() && newData.val() === 'wait') || (data.val() === 'wait' && newData.val() === 'play')"
+        },
+        "seed": {
+          ".write": "auth != null && data.parent().child('host').val() === auth.uid && data.parent().child('state').val() === 'wait'",
+          ".validate": "newData.isNumber()"
+        },
+        "startAt": {
+          ".write": "auth != null && data.parent().child('host').val() === auth.uid && data.parent().child('state').val() === 'wait'",
+          ".validate": "newData.isNumber()"
+        },
+        "endAt": {
+          ".write": "auth != null && data.parent().child('host').val() === auth.uid && data.parent().child('state').val() === 'wait'",
+          ".validate": "newData.isNumber()"
+        },
+        "players": {
           "$uid": {
-            ".write": "auth != null && auth.uid === $uid && root.child('players').child(auth.uid).exists()",
-            ".validate": "newData.val() === true"
+            ".write": "auth != null && auth.uid === $uid && (data.exists() || (data.parent().parent().child('state').val() === 'wait' && root.child('players').child(auth.uid).exists()))",
+            ".validate": "newData.child('name').isString()"
           }
-        }
-      }
-    },
-    "comments": {
-      ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
-      "$postId": {
-        ".write": "auth != null && !newData.exists() && root.child('posts').child($postId).child('uid').val() === auth.uid",
-        "$id": {
-          ".write": "auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid && root.child('posts').child($postId).exists() && root.child('players').child(auth.uid).exists()) || (data.child('uid').val() === auth.uid && !newData.exists()))",
-          ".validate": "newData.hasChildren(['uid', 'who', 'text', 't']) && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 500"
+        },
+        "chat": {
+          "$m": {
+            ".write": "auth != null && !data.exists() && newData.child('uid').val() === auth.uid && data.parent().parent().child('players').child(auth.uid).exists()",
+            ".validate": "newData.hasChildren(['uid', 'who', 'text', 't']) && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 100"
+          }
+        },
+        "result": {
+          ".write": "auth != null && !data.exists() && data.parent().child('players').child(auth.uid).exists()",
+          ".validate": "newData.hasChildren(['pot', 'at', 'by']) && newData.child('by').val() === auth.uid"
         }
       }
     }

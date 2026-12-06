@@ -94,6 +94,7 @@ const ERR = {
   taken: '방금 다른 사람이 쓴 닉네임이에요', no_target: '그런 닉네임이 없어요', self_vote: '나는 뽑을 수 없어요',
   empty: '내용을 적어 주세요', no_room: '없어진 방이에요', in_room: '이미 들어가 있는 대전 방이 있어요', started: '이미 시작한 방이에요',
   not_host: '방장만 시작할 수 있어요', alone: '2명 이상 모여야 시작해요',
+  same_name: '지금 이름과 같아요', name_taken: '이미 누가 쓰는 닉네임이에요',
 };
 const errText = (ex) => ERR[ex && ex.code] || '잠시 뒤 다시 해 주세요';
 
@@ -107,7 +108,7 @@ function take(state) {
   if (prevFeed != null) {
     for (const ev of state.feed.filter((x) => x.t > prevFeed).reverse()) {
       if (S.me && ev.who === S.me.name) continue;
-      if (['record', 'jackpot', 'join', 'penalty', 'room', 'battle'].includes(ev.kind)) toast(feedText(ev));
+      if (['record', 'jackpot', 'join', 'penalty', 'room', 'battle', 'rename'].includes(ev.kind)) toast(feedText(ev));
     }
   }
   S.seenFeed = Math.max(prevFeed || 0, topFeed);
@@ -233,6 +234,7 @@ const roundLabel = (r) => `${Number(r.slice(5, 7))}/${Number(r.slice(8, 10))} �
 function feedText(ev) {
   const g = G[ev.game];
   if (ev.kind === 'join') return `<b>${esc(ev.who)}</b>님이 들어왔어요`;
+  if (ev.kind === 'rename') return `<b>${esc(ev.from)}</b>님이 이름을 <b>${esc(ev.who)}</b>(으)로 바꿨어요 · -${ev.coins}코인`;
   if (ev.kind === 'jackpot') return `<b>${esc(ev.who)}</b>님 코인 뽑기 1% 당첨 · +${ev.coins}코인`;
   if (ev.kind === 'room') return `<b>${esc(ev.who)}</b>님이 대전 방을 열었어요 · ${esc(g ? g.name : '')} · 판돈 ${ev.coins}코인`;
   if (ev.kind === 'battle') return `<b>${esc(ev.who)}</b>님 ${esc(g ? g.name : '')} 대전 승리 (${ev.n}명, ${esc(g ? g.fmt(ev.value) : ev.value)}) · +${ev.coins}코인`;
@@ -260,7 +262,7 @@ function rankRow(i, who, pts, sub, isMe, cls = '') {
 }
 // 입력 중이면 다시 그리기를 미뤘다가 손을 떼면 그림
 let dirty = false;
-const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin, .chat'); };
+const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin, .chat, .rnbox'); };
 document.addEventListener('focusout', () => setTimeout(() => { if (dirty && !typing()) render(); }, 0));
 function render() {
   renderStatus();
@@ -306,14 +308,51 @@ function draftInput(tag, key, props) {
 }
 
 const cache = {};
+// 닉네임 칸: 한글 입력 중(조합 중)에 maxlength로 자르면 폰 키보드에서 마지막 글자가 깨져서, 조합이 끝난 뒤에 자름
+function nameField(props) {
+  const el = h('input', { class: 'field', autocomplete: 'off', autocapitalize: 'off', placeholder: `최대 ${NAME_MAX}글자`, ...props });
+  const clip = () => { const v = cleanName(el.value); if (v !== el.value) el.value = v; };
+  el.addEventListener('input', (e) => { if (!e.isComposing) clip(); });
+  el.addEventListener('compositionend', () => setTimeout(clip, 0));
+  el.addEventListener('blur', clip);
+  return [el, clip];
+}
+// 이름 바꾸기 (50코인)
+function renameCard(me) {
+  const cost = S.data.rules.rename;
+  if (!cache.rename) {
+    const [name, clip] = nameField({ id: 'rn-name', enterkeyhint: 'done' });
+    const msg = h('p', { class: 'g-msg bad' });
+    const btn = h('button', { class: 'btn sun', type: 'submit' }, '바꾸기');
+    const go = async (e) => {
+      e.preventDefault(); clip();
+      const nm = cleanName(name.value);
+      if (!nm) { msg.textContent = ERR.no_name; return; }
+      if (!confirm(`${cost}코인을 내고 '${nm}'(으)로 이름을 바꿀까요?`)) return;
+      btn.disabled = true; msg.textContent = '';
+      try {
+        await backend.rename(nm);
+        name.value = ''; S.renaming = false; cache.rename = null;
+        toast(`이름을 <b>${esc(nm)}</b>(으)로 바꿨어요 · -${cost}코인`);
+        render();
+      } catch (ex) { msg.textContent = errText(ex); } finally { btn.disabled = false; }
+    };
+    cache.rename = h('form', { class: 'card2 rnbox', onsubmit: go },
+      h('div', { class: 'card2-head' }, h('h3', {}, '이름 바꾸기'), h('span', { class: 'chip-s red' }, `-${cost}코인`)),
+      h('label', {}, `새 닉네임 (최대 ${NAME_MAX}글자)`, name),
+      h('p', { class: 'muted' }, 'PIN은 그대로예요. 다음부터 새 이름(또는 옛 이름)과 같은 PIN으로 들어오면 돼요. 대전 방에 들어가 있을 땐 못 바꿔요.'),
+      msg,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', type: 'button', onclick: () => { S.renaming = false; cache.rename = null; render(); } }, '취소'),
+        btn));
+  }
+  cache.rename.querySelector('button[type=submit]').disabled = me.coins < cost;
+  cache.rename.querySelector('button[type=submit]').textContent = me.coins < cost ? `${cost}코인 필요` : '바꾸기';
+  return cache.rename;
+}
 function joinCard() {
   if (cache.join) { cache.joinMsg.textContent = S.joinMsg; return cache.join; }
-  // 한글 입력 중(조합 중)에 maxlength로 자르면 폰 키보드에서 마지막 글자가 깨져서, 조합이 끝난 뒤에 자름
-  const name = h('input', { class: 'field', id: 'j-name', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'next', placeholder: `최대 ${NAME_MAX}글자` });
-  const clip = () => { const v = cleanName(name.value); if (v !== name.value) name.value = v; };
-  name.addEventListener('input', (e) => { if (!e.isComposing) clip(); });
-  name.addEventListener('compositionend', () => setTimeout(clip, 0));
-  name.addEventListener('blur', clip);
+  const [name, clip] = nameField({ id: 'j-name', enterkeyhint: 'next' });
   const pin = h('input', { class: 'field', id: 'j-pin', type: 'tel', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off', enterkeyhint: 'go', placeholder: '숫자 4자리' });
   pin.addEventListener('input', () => { const v = pin.value.replace(/\D/g, '').slice(0, 4); if (v !== pin.value) pin.value = v; });
   const go = (e) => { e.preventDefault(); clip(); join(name.value, pin.value.replace(/\D/g, '')); };
@@ -337,6 +376,13 @@ function dashView() {
       h('span', { class: 'coin' }, 'C'),
       h('span', { class: 'num' }, `${me.coins.toLocaleString()}코인`),
       h('span', { class: 'sub' }, `전체 ${rank}등 · 게임 ${me.plays}판 · 1등 게임 ${me.firsts}개${me.penalties ? ` · 벌점 ${me.penalties}회` : ''} `,
+        h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.renaming = !S.renaming; cache.rename = null; render(); } }, '이름 바꾸기'), ' ',
+        h('button', { class: 'linkbtn', type: 'button', onclick: () => { if (confirm('이 기기에서 로그아웃할까요?')) logout(); } }, '로그아웃'))));
+    if (S.renaming) out.push(renameCard(me));
+  } else if (S.me && d.amAdmin) {
+    out.push(h('section', { class: 'card2 mycoin adm' },
+      h('span', { class: 'sub' }, `관리자 계정(${S.me.name})이라 순위·참가자 목록·소식에 안 보여요 `,
+        h('button', { class: 'linkbtn', type: 'button', onclick: () => { location.hash = '#admin'; } }, '관리자 메뉴'), ' ',
         h('button', { class: 'linkbtn', type: 'button', onclick: () => { if (confirm('이 기기에서 로그아웃할까요?')) logout(); } }, '로그아웃'))));
   }
   const r = d.rules;
@@ -369,7 +415,7 @@ function voteMini() {
 }
 function feedCard() {
   const d = S.data;
-  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리' };
+  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리', rename: '이름' };
   return h('section', { class: 'card2' },
     h('div', { class: 'card2-head' }, h('h3', {}, '실시간 소식')),
     d.feed.length ? h('ul', { class: 'feed' }, ...d.feed.slice(0, 20).map((ev) => {

@@ -1,6 +1,7 @@
 // 연아샘 랭킹 — 데이터 규칙 (저장소 어댑터 위에서 돎: store-firebase.js 또는 store-mock.js)
-// 코인: 한 판 +1 · 게임 1등 신기록 +100 · 1코인 걸기(1% 99코인) · 매일 정오 투표 최다득표 -100 · 대전(판돈 걸고 1등이 다 가져감)
-export const RULES = { play: 1, record: 100, bet: 1, jackpot: 99, odds: 100, penalty: 100 };
+// 코인: 한 판 +1 · 게임 1등 신기록 +100 · 1코인 걸기(1% 99코인) · 매일 정오 투표 최다득표 -100 · 대전(판돈 걸고 1등이 다 가져감) · 이름 바꾸기 -50
+// 관리자(admins/<uid>)는 게임을 안 하므로 순위·참가자 목록·소식에서 숨김
+export const RULES = { play: 1, record: 100, bet: 1, jackpot: 99, odds: 100, penalty: 100, rename: 50 };
 export const NAME_MAX = 5;
 export const CHAT_MAX = 100;
 // 대전: 판돈은 들어갈 때 미리 냄(나가면 돌려받음), 1등이 판돈 합계를 가져감(동점이면 나눔)
@@ -92,7 +93,8 @@ export function createBackend(store) {
       penLog.push({ round, targets: ts.map((uid) => ({ uid, name: (pl[uid] && pl[uid].name) || '(나감)', votes: p.targets[uid] })), total: (p && p.total) || 0 });
     }
     penLog.sort((a, b) => (a.round < b.round ? 1 : -1));
-    const players = Object.entries(pl).filter(([, p]) => p && p.name).map(([uid, p]) => ({
+    const adm = raw.admins || {};
+    const players = Object.entries(pl).filter(([uid, p]) => p && p.name && !adm[uid]).map(([uid, p]) => ({
       name: p.name, key: uid, at: p.at || 0, rawCoins: p.coins || 0,
       coins: (p.coins || 0) - (penCount[uid] || 0) * RULES.penalty,
       plays: p.plays || 0, bets: p.bets || 0, firsts: 0, penalties: penCount[uid] || 0,
@@ -106,12 +108,13 @@ export function createBackend(store) {
       if (best[g][0]) byKey[best[g][0].key].firsts++;
     }
     players.sort((a, z) => z.coins - a.coins || z.firsts - a.firsts || a.at - z.at);
-    const feed = Object.values(raw.feed || {}).filter((x) => x && x.t).sort((a, z) => z.t - a.t);
+    const admNames = new Set(Object.keys(adm).map((uid) => pl[uid] && pl[uid].name).filter(Boolean));
+    const feed = Object.values(raw.feed || {}).filter((x) => x && x.t && !admNames.has(x.who)).sort((a, z) => z.t - a.t);
     const rooms = Object.entries(raw.rooms || {}).filter(([, r]) => r && r.game && r.host).map(([id, r]) => roomOf(id, r, now)).sort((a, b) => b.at - a.at);
     const round = roundOf(now);
     const votes = (raw.votes || {})[round] || {};
     const vote = { round, closesAt: closeAt(round), tally: tally(votes), voters: Object.keys(votes).length, mine: me ? votes[me.key] || '' : '' };
-    state = { storage: store.kind, now, rules: RULES, players, best, feed, rooms, vote, penalties: penLog, admins: raw.admins || {} };
+    state = { storage: store.kind, now, rules: RULES, players, best, feed, rooms, vote, penalties: penLog, admins: adm, amAdmin: !!(me && adm[me.key]) };
     return state;
   }
   let emitT = 0;
@@ -237,10 +240,13 @@ export function createBackend(store) {
       const key = nameKey(nm);
       if (!key) throw fail('no_name');
       if (!/^\d{4}$/.test(String(pin || ''))) throw fail('bad_pin');
-      const email = await emailOf(key);
       joining = true;
       try {
         const owner = await store.get(`names/${key}`);
+        // 이름을 바꿔도 로그인 계정은 처음 이름(authKey)으로 만든 그대로 → 새 이름·옛 이름 모두 같은 계정으로 들어감
+        let authKey = key;
+        if (owner) { const op = await store.get(`players/${owner}`); if (op) authKey = op.authKey || op.nameKey || key; }
+        const email = await emailOf(authKey);
         let uid;
         if (owner) {
           try { uid = await store.signIn(email, pass(pin)); } catch (ex) { throw authErr(ex); }
@@ -256,7 +262,7 @@ export function createBackend(store) {
         if (!existing) {
           const at = store.now();
           try { await store.set(`names/${key}`, uid); } catch { throw fail('taken'); }
-          await store.set(`players/${uid}`, { name: nm, nameKey: key, at, coins: 0, plays: 0, bets: 0, lastPlay: 0 });
+          await store.set(`players/${uid}`, { name: nm, nameKey: key, authKey: key, at, coins: 0, plays: 0, bets: 0, lastPlay: 0 });
           await store.push('feed', { t: at, kind: 'join', who: nm });
           joined = true;
         }
@@ -277,7 +283,7 @@ export function createBackend(store) {
       if (!Number.isFinite(v) || v < 1 || v > GAMES[game]) throw fail('bad_value');
       const uid = myUid();
       const pl = raw.players || {};
-      const rows = Object.entries((await store.get(`best/${game}`)) || {}).filter(([k]) => pl[k]).map(([k, r]) => ({ key: k, best: r.best, at: r.at || 0, who: pl[k].name }))
+      const rows = Object.entries((await store.get(`best/${game}`)) || {}).filter(([k]) => pl[k] && !isAdmin(k)).map(([k, r]) => ({ key: k, best: r.best, at: r.at || 0, who: pl[k].name }))
         .sort((a, z) => z.best - a.best || a.at - z.at);
       const mineRow = rows.find((x) => x.key === uid);
       const prev = mineRow ? mineRow.best : 0;
@@ -323,6 +329,29 @@ export function createBackend(store) {
       if (broke || !tx.committed) throw fail('no_coin');
       if (win) await store.push('feed', { t: store.now(), kind: 'jackpot', who: me.name, coins: RULES.jackpot });
       return { win };
+    },
+
+    // 이름 바꾸기: 50코인 (벌점 뺀 코인 기준). 옛 이름은 계속 내 것으로 남음(그 이름으로도 로그인 가능)
+    async rename(name) {
+      const uid = myUid();
+      const nm = cleanName(name);
+      const key = nameKey(nm);
+      if (!key) throw fail('no_name');
+      const cur = await store.get(`players/${uid}`);
+      if (!cur) throw fail('no_player');
+      if (nm === cur.name) throw fail('same_name');
+      if (myRoom()) throw fail('in_room');
+      const owner = key === cur.nameKey ? uid : await store.get(`names/${key}`);
+      if (owner && owner !== uid) throw fail('name_taken');
+      await pay(RULES.rename);
+      if (!owner) {
+        try { await store.set(`names/${key}`, uid); } catch { await refund(RULES.rename); throw fail('name_taken'); }
+      }
+      await store.update({ [`players/${uid}/name`]: nm, [`players/${uid}/nameKey`]: key, [`players/${uid}/authKey`]: cur.authKey || cur.nameKey });
+      me = { ...me, name: nm };
+      await store.push('feed', { t: store.now(), kind: 'rename', who: nm, from: cur.name, coins: RULES.rename });
+      emit();
+      return { name: nm };
     },
 
     // 오늘의 투표 (정오에 닫힘). target 이 빈 값이면 취소
@@ -404,6 +433,7 @@ export function createBackend(store) {
       } else if (op === 'kick') {
         const t = findUid();
         const up = { [`players/${t}`]: null, [`names/${pl[t].nameKey}`]: null };
+        for (const [k, v] of Object.entries((await store.get('names')) || {})) if (v === t) up[`names/${k}`] = null;
         for (const g of Object.keys(GAMES)) up[`best/${g}/${t}`] = null;
         await store.update(up);
       } else if (op === 'reset') {

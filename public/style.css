@@ -371,3 +371,9 @@ select.field { appearance: none; -webkit-appearance: none; background-image: lin
   .seats { gap: 4rem .2rem; grid-template-columns: repeat(auto-fill, minmax(4.9rem, 1fr)); }
 }
 .rooms .g-ico svg { width: 2.3rem; height: 2.3rem; display: block; }
+
+/* 이름 바꾸기 · 관리자 안내 */
+.rnbox .row > * { flex: 1 1 0; }
+.rnbox label { font-weight: 900; font-size: .9rem; display: grid; gap: .3rem; }
+.mycoin.adm .sub { grid-column: 1 / -1; line-height: 2; }
+.mycoin .sub .linkbtn + .linkbtn { margin-left: .5rem; }

@@ -1,0 +1,7 @@
+{
+  "name": "goodmorning-rank",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "node dev.mjs" },
+  "engines": { "node": ">=18" }
+}

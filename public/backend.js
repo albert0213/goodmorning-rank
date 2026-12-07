@@ -4,6 +4,7 @@
 export const RULES = { play: 1, record: 100, bet: 1, jackpot: 99, odds: 100, penalty: 100, rename: 50 };
 export const NAME_MAX = 5;
 export const CHAT_MAX = 100;
+export const SHOUT_MAX = 30; // 1등 한마디 (코인 1등, 게임별 1등)
 // 대전: 판돈은 들어갈 때 미리 냄(나가면 돌려받음), 1등이 판돈 합계를 가져감(동점이면 나눔)
 export const BATTLE = { stakes: [0, 5, 10, 30, 50, 100], max: 8, countdown: 4000, limit: 180000, grace: 8000, waitTTL: 30 * 60e3 };
 const GAMES = {
@@ -97,13 +98,13 @@ export function createBackend(store) {
     const players = Object.entries(pl).filter(([uid, p]) => p && p.name && !adm[uid]).map(([uid, p]) => ({
       name: p.name, key: uid, at: p.at || 0, rawCoins: p.coins || 0,
       coins: (p.coins || 0) - (penCount[uid] || 0) * RULES.penalty,
-      plays: p.plays || 0, bets: p.bets || 0, firsts: 0, penalties: penCount[uid] || 0,
+      plays: p.plays || 0, bets: p.bets || 0, firsts: 0, penalties: penCount[uid] || 0, msg: typeof p.msg === 'string' ? p.msg : '',
     }));
     const byKey = Object.fromEntries(players.map((p) => [p.key, p]));
     const best = Object.fromEntries(Object.keys(GAMES).map((g) => [g, []]));
     for (const [g, rows] of Object.entries(raw.best || {})) {
       if (!best[g]) continue;
-      for (const [uid, r] of Object.entries(rows || {})) if (byKey[uid] && r) best[g].push({ who: byKey[uid].name, key: uid, best: r.best, at: r.at || 0 });
+      for (const [uid, r] of Object.entries(rows || {})) if (byKey[uid] && r) best[g].push({ who: byKey[uid].name, key: uid, best: r.best, at: r.at || 0, msg: typeof r.msg === 'string' ? r.msg : '' });
       best[g].sort((a, z) => z.best - a.best || a.at - z.at);
       if (best[g][0]) byKey[best[g][0].key].firsts++;
     }
@@ -306,7 +307,10 @@ export function createBackend(store) {
       if (isNew) {
         const after = [...rows.filter((x) => x.key !== uid), { key: uid, best: v, at }].sort((a, z) => z.best - a.best || a.at - z.at);
         rank = after.findIndex((x) => x.key === uid) + 1;
-        await store.set(`best/${game}/${uid}`, { best: v, at });
+        // 남한테서 1등을 뺏으면 예전 한마디는 지움(새로 남기기). 내 1등 기록을 또 깨면 한마디 그대로
+        const up = { [`best/${game}/${uid}/best`]: v, [`best/${game}/${uid}/at`]: at };
+        if (record && top && top.key !== uid) up[`best/${game}/${uid}/msg`] = null;
+        await store.update(up);
         await store.push('feed', { t: at, kind: record ? 'record' : 'best', who: me.name, game, value: v, rank, beat, coins: record ? RULES.record : 0 });
       }
       return { prev, best: Math.max(v, prev), value: v, isNew, record, rank, earned: playCoin + (record ? RULES.record : 0), playCoin, beat };
@@ -352,6 +356,24 @@ export function createBackend(store) {
       await store.push('feed', { t: store.now(), kind: 'rename', who: nm, from: cur.name, coins: RULES.rename });
       emit();
       return { name: nm };
+    },
+
+    // 1등 한마디: scope = 'coins'(코인 1등) 또는 게임 id(그 게임 1등). 지금 1등인 사람만, 빈 값이면 지움
+    async shout(scope, text) {
+      const uid = myUid();
+      const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, SHOUT_MAX);
+      if (!state) throw fail('server');
+      if (scope === 'coins') {
+        if (!state.players[0] || state.players[0].key !== uid) throw fail('not_first');
+        await store.set(`players/${uid}/msg`, t || null);
+      } else {
+        if (!(scope in GAMES)) throw fail('bad_game');
+        const top = (state.best[scope] || [])[0];
+        if (!top || top.key !== uid) throw fail('not_first');
+        await store.set(`best/${scope}/${uid}/msg`, t || null);
+      }
+      if (t) await store.push('feed', { t: store.now(), kind: 'shout', who: me.name, game: scope === 'coins' ? '' : scope, text: t });
+      return { text: t };
     },
 
     // 오늘의 투표 (정오에 닫힘). target 이 빈 값이면 취소

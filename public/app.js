@@ -2,7 +2,7 @@
 import { openGame } from './games.js';
 import { GAME_ICONS } from './icons.js';
 import { FIREBASE_CONFIG } from './config.js';
-import { createBackend, cleanName, NAME_MAX, CHAT_MAX, BATTLE } from './backend.js';
+import { createBackend, cleanName, NAME_MAX, CHAT_MAX, SHOUT_MAX, BATTLE } from './backend.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 function h(tag, props, ...kids) {
@@ -94,7 +94,7 @@ const ERR = {
   taken: '방금 다른 사람이 쓴 닉네임이에요', no_target: '그런 닉네임이 없어요', self_vote: '나는 뽑을 수 없어요',
   empty: '내용을 적어 주세요', no_room: '없어진 방이에요', in_room: '이미 들어가 있는 대전 방이 있어요', started: '이미 시작한 방이에요',
   not_host: '방장만 시작할 수 있어요', alone: '2명 이상 모여야 시작해요',
-  same_name: '지금 이름과 같아요', name_taken: '이미 누가 쓰는 닉네임이에요',
+  same_name: '지금 이름과 같아요', name_taken: '이미 누가 쓰는 닉네임이에요', not_first: '지금 1등만 남길 수 있어요',
 };
 const errText = (ex) => ERR[ex && ex.code] || '잠시 뒤 다시 해 주세요';
 
@@ -108,7 +108,7 @@ function take(state) {
   if (prevFeed != null) {
     for (const ev of state.feed.filter((x) => x.t > prevFeed).reverse()) {
       if (S.me && ev.who === S.me.name) continue;
-      if (['record', 'jackpot', 'join', 'penalty', 'room', 'battle', 'rename'].includes(ev.kind)) toast(feedText(ev));
+      if (['record', 'jackpot', 'join', 'penalty', 'room', 'battle', 'rename', 'shout'].includes(ev.kind)) toast(feedText(ev));
     }
   }
   S.seenFeed = Math.max(prevFeed || 0, topFeed);
@@ -147,7 +147,7 @@ async function join(name, pin) {
     toast(r.joined ? `<b>${esc(r.me.name)}</b>님 환영해요! 게임 한 판마다 1코인` : `<b>${esc(r.me.name)}</b>님 다시 왔어요`);
   } catch (ex) { S.joinMsg = errText(ex); render(); }
 }
-async function logout() { await backend.logout(); S.me = null; render(); }
+async function logout() { await backend.logout(); S.me = null; S.renaming = false; for (const k of Object.keys(cache)) if (k.startsWith('sh:') || k === 'rename') delete cache[k]; render(); }
 
 /* ================= 게임 ================= */
 function play(id) {
@@ -160,7 +160,7 @@ function play(id) {
       try {
         const r = await backend.score(id, value);
         text = runText(g, r);
-        if (r.record) toast(`<b>1등 신기록!</b> ${esc(g.name)} ${esc(g.fmt(r.value))} · +${r.earned}코인`);
+        if (r.record) { toast(`<b>1등 신기록!</b> ${esc(g.name)} ${esc(g.fmt(r.value))} · +${r.earned}코인 · 1등 한마디를 남겨 보세요`); text += ' · 아래에서 1등 한마디를 남겨 보세요'; }
       } catch (ex) {
         if (ex.code === 'net' || ex.code === 'server') { const q = readPend(); q.push({ game: id, value, at: Date.now() }); writePend(q); text = `${g.fmt(value)} · 연결되면 자동으로 올려요`; }
         else text = errText(ex);
@@ -234,6 +234,7 @@ const roundLabel = (r) => `${Number(r.slice(5, 7))}/${Number(r.slice(8, 10))} �
 function feedText(ev) {
   const g = G[ev.game];
   if (ev.kind === 'join') return `<b>${esc(ev.who)}</b>님이 들어왔어요`;
+  if (ev.kind === 'shout') return `<b>${esc(ev.who)}</b>님 (${ev.game ? `${esc(g ? g.name : '')} 1등` : '코인 1등'}) 한마디: “${esc(ev.text)}”`;
   if (ev.kind === 'rename') return `<b>${esc(ev.from)}</b>님이 이름을 <b>${esc(ev.who)}</b>(으)로 바꿨어요 · -${ev.coins}코인`;
   if (ev.kind === 'jackpot') return `<b>${esc(ev.who)}</b>님 코인 뽑기 1% 당첨 · +${ev.coins}코인`;
   if (ev.kind === 'room') return `<b>${esc(ev.who)}</b>님이 대전 방을 열었어요 · ${esc(g ? g.name : '')} · 판돈 ${ev.coins}코인`;
@@ -254,15 +255,15 @@ function renderStatus() {
     return li;
   }));
 }
-function rankRow(i, who, pts, sub, isMe, cls = '') {
+function rankRow(i, who, pts, sub, isMe, cls = '', shout = '') {
   return h('li', { class: (i < 3 ? `top top${i + 1}` : '') + (isMe ? ' me' : '') + (cls ? ` ${cls}` : '') },
     h('span', { class: 'rank' }, String(i + 1)),
-    h('span', { class: 'who' }, h('span', { class: 'nm' }, who), sub ? h('span', { class: 'sub2' }, sub) : null),
+    h('span', { class: 'who' }, h('span', { class: 'nm' }, who), sub ? h('span', { class: 'sub2' }, sub) : null, shout ? h('span', { class: 'shout' }, `“${shout}”`) : null),
     h('span', { class: 'pts' }, pts));
 }
 // 입력 중이면 다시 그리기를 미뤘다가 손을 떼면 그림
 let dirty = false;
-const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin, .chat, .rnbox'); };
+const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin, .chat, .rnbox, .shbox'); };
 document.addEventListener('focusout', () => setTimeout(() => { if (dirty && !typing()) render(); }, 0));
 function render() {
   renderStatus();
@@ -316,6 +317,42 @@ function nameField(props) {
   el.addEventListener('compositionend', () => setTimeout(clip, 0));
   el.addEventListener('blur', clip);
   return [el, clip];
+}
+// 1등 한마디: 지금 1등인 사람에게만 보임. 순위표 1등 줄과 실시간 소식에 나옴
+function shoutForm(scope, cur, title) {
+  const ck = `sh:${scope}`;
+  let c = cache[ck];
+  if (!c) {
+    const input = h('input', { class: 'field', autocomplete: 'off', enterkeyhint: 'send', placeholder: '1등 소감, 도발, 아무 말이나' });
+    const count = h('span', { class: 'count' });
+    const clip = () => { if (input.value.length > SHOUT_MAX) input.value = input.value.slice(0, SHOUT_MAX); count.textContent = `${input.value.length}/${SHOUT_MAX}`; };
+    input.addEventListener('input', (e) => { if (!e.isComposing) clip(); else count.textContent = `${input.value.length}/${SHOUT_MAX}`; });
+    input.addEventListener('compositionend', () => setTimeout(clip, 0));
+    const msg = h('p', { class: 'g-msg' });
+    const btn = h('button', { class: 'btn sun', type: 'submit' });
+    const go = async (e) => {
+      e.preventDefault(); clip();
+      btn.disabled = true; c.saving = true; msg.textContent = '';
+      try {
+        const r = await backend.shout(scope, input.value);
+        input.value = r.text; clip(); input.blur();
+        msg.className = 'g-msg good'; msg.textContent = r.text ? '남겼어요!' : '지웠어요';
+      } catch (ex) { msg.className = 'g-msg bad'; msg.textContent = errText(ex); } finally { btn.disabled = false; c.saving = false; }
+    };
+    const el = h('form', { class: 'card2 shbox', onsubmit: go },
+      h('div', { class: 'card2-head' }, h('h3', {}, title), h('span', { class: 'chip-s' }, '1등만')),
+      h('div', { class: 'row' }, input, btn),
+      h('p', { class: 'muted small' }, count, ' · 순위표 1등 줄에 보여요. 1등을 뺏기면 안 보여요. 비우고 누르면 지워져요.'),
+      msg);
+    c = cache[ck] = { el, input, btn, clip, cur: null, saving: false };
+  }
+  // 같은 칸을 계속 씀(입력 중 포커스·안내 메시지 유지). 저장된 값이 바뀌면 쓰는 중이 아닐 때만 칸을 맞춤
+  if (c.cur !== cur) {
+    c.cur = cur;
+    if (!c.saving && document.activeElement !== c.input) { c.input.value = cur || ''; c.clip(); }
+  }
+  c.btn.textContent = cur ? '고치기' : '남기기';
+  return c.el;
 }
 // 이름 바꾸기 (50코인)
 function renameCard(me) {
@@ -379,6 +416,7 @@ function dashView() {
         h('button', { class: 'linkbtn', type: 'button', onclick: () => { S.renaming = !S.renaming; cache.rename = null; render(); } }, '이름 바꾸기'), ' ',
         h('button', { class: 'linkbtn', type: 'button', onclick: () => { if (confirm('이 기기에서 로그아웃할까요?')) logout(); } }, '로그아웃'))));
     if (S.renaming) out.push(renameCard(me));
+    if (rank === 1) out.push(shoutForm('coins', me.msg, '코인 1등 한마디'));
   } else if (S.me && d.amAdmin) {
     out.push(h('section', { class: 'card2 mycoin adm' },
       h('span', { class: 'sub' }, `관리자 계정(${S.me.name})이라 순위·참가자 목록·소식에 안 보여요 `,
@@ -391,7 +429,7 @@ function dashView() {
       h('div', { class: 'rules' }, h('span', { class: 'chip-s' }, `한 판 +${r.play}`), h('span', { class: 'chip-s' }, `1등 신기록 +${r.record}`), h('span', { class: 'chip-s' }, `뽑기 ${100 / r.odds}% ${r.jackpot}`), h('span', { class: 'chip-s red' }, `정오 투표 -${r.penalty}`))),
     d.players.length
       ? h('ol', { class: 'board coins' }, ...d.players.map((p, i) => rankRow(i, p.name, `${p.coins.toLocaleString()}코인`,
-        `1등 ${p.firsts}개 · ${p.plays}판 · 뽑기 ${p.bets}번${p.penalties ? ` · 벌점 ${p.penalties}회` : ''}`, p.key === myKey(), p.coins < 0 ? 'neg' : '')))
+        `1등 ${p.firsts}개 · ${p.plays}판 · 뽑기 ${p.bets}번${p.penalties ? ` · 벌점 ${p.penalties}회` : ''}`, p.key === myKey(), p.coins < 0 ? 'neg' : '', i === 0 ? p.msg : '')))
       : h('p', { class: 'muted' }, '아직 아무도 없어요. 첫 번째로 입장해 보세요!')));
   if (S.me) out.push(voteMini());
   out.push(h('section', { class: 'card2' },
@@ -400,7 +438,7 @@ function dashView() {
       const list = d.best[g.id] || [];
       return h('button', { type: 'button', class: 'gcard', onclick: () => { if (!S.me) return; S.pick = g.id; sess.set('rg:pick', g.id); setTab('games'); scrollTo({ top: 0, behavior: 'smooth' }); } },
         h('h4', {}, icon(g.icon), g.name),
-        list.length ? h('ol', { class: 'board' }, ...list.map((x, i) => rankRow(i, x.who, g.fmt(x.best), null, x.key === myKey()))) : h('p', { class: 'empty' }, '아직 기록 없음'));
+        list.length ? h('ol', { class: 'board' }, ...list.map((x, i) => rankRow(i, x.who, g.fmt(x.best), null, x.key === myKey(), '', i === 0 ? x.msg : ''))) : h('p', { class: 'empty' }, '아직 기록 없음'));
     }))));
   out.push(feedCard());
   return out;
@@ -415,7 +453,7 @@ function voteMini() {
 }
 function feedCard() {
   const d = S.data;
-  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리', rename: '이름' };
+  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리', rename: '이름', shout: '한마디' };
   return h('section', { class: 'card2' },
     h('div', { class: 'card2-head' }, h('h3', {}, '실시간 소식')),
     d.feed.length ? h('ul', { class: 'feed' }, ...d.feed.slice(0, 20).map((ev) => {
@@ -445,7 +483,8 @@ function gamesView() {
     h('p', { class: 'st-me' }, `${top ? `방 최고 ${g.fmt(top.best)} (${top.who})` : '아직 기록 없음 · 첫 기록이 1등'} · 내 최고 ${myRec ? g.fmt(myRec.best) : '-'}`),
     h('button', { class: 'btn sun big', type: 'button', onclick: () => play(g.id) }, '도전'),
     msg ? h('p', { class: 'g-msg' + (/신기록|코인/.test(msg) ? ' good' : '') }, msg) : null,
-    list.length ? h('ol', { class: 'board' }, ...list.map((x, i) => rankRow(i, x.who, g.fmt(x.best), ago(x.at), x.key === myKey()))) : null);
+    top && top.key === myKey() ? shoutForm(g.id, top.msg, `${g.name} 1등 한마디`) : null,
+    list.length ? h('ol', { class: 'board' }, ...list.map((x, i) => rankRow(i, x.who, g.fmt(x.best), ago(x.at), x.key === myKey(), '', i === 0 ? x.msg : ''))) : null);
   return [tiles, card];
 }
 

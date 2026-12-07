@@ -1269,9 +1269,12 @@ function makeCoffee(api) {
 /* =================== 랭킹 게임 F. 도토리 피하기 =================== */
 // 안산 도토리가 떨어진다. 좌우로 움직여 피하기. 피한 개수 = 기록. 하트 3
 function makeAcorn(api) {
-  let W, H, px, tx, items, dodged, life, inv, floats, spawnT, t, keys;
+  // 가로로 넓은 화면(패드 가로 모드 등)에서 피할 공간이 넓어지지 않게 세로형 마당(폭 ≤ 높이×0.65, 폰과 비슷) 안에서만 놀기
+  let W, H, FW, OX, px, tx, items, dodged, life, inv, floats, spawnT, t, keys;
   function reset() {
     ({ W, H } = api);
+    FW = Math.min(W, H * 0.65);
+    OX = (W - FW) / 2;
     px = tx = W / 2;
     items = [];
     dodged = 0;
@@ -1283,18 +1286,18 @@ function makeAcorn(api) {
     keys = { l: false, r: false };
     api.score('0개');
   }
-  const PR = () => Math.max(18, Math.min(W, H) * 0.05);
+  const PR = () => Math.max(18, Math.min(FW, H) * 0.05);
   function update(dt) {
     if (life <= 0) return;
     t += dt;
-    if (keys.l) tx -= W * 1.3 * dt;
-    if (keys.r) tx += W * 1.3 * dt;
-    tx = clamp(tx, PR(), W - PR());
+    if (keys.l) tx -= FW * 1.3 * dt;
+    if (keys.r) tx += FW * 1.3 * dt;
+    tx = clamp(tx, OX + PR(), OX + FW - PR());
     px += (tx - px) * Math.min(1, dt * 16);
     spawnT -= dt;
     if (spawnT <= 0) {
       const n = 1 + (RNG() < Math.min(0.6, dodged * 0.012) ? 1 : 0);
-      for (let i = 0; i < n; i++) items.push({ x: rand(16, W - 16), y: -20, vy: H * (0.38 + Math.min(0.9, dodged * 0.012)) * rand(0.85, 1.2), r: rand(11, 15), rot: rand(0, 6) });
+      for (let i = 0; i < n; i++) items.push({ x: OX + rand(16, FW - 16), y: -20, vy: H * (0.38 + Math.min(0.9, dodged * 0.012)) * rand(0.85, 1.2), r: rand(11, 15), rot: rand(0, 6) });
       spawnT = Math.max(0.16, 0.62 - dodged * 0.006) * rand(0.7, 1.2);
     }
     const py = H - 70;
@@ -1321,6 +1324,10 @@ function makeAcorn(api) {
     g.addColorStop(0, '#EAF6E4'); g.addColorStop(1, '#FFF4C2');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#7CB66A'; ctx.fillRect(0, H - 40, W, 40);
+    if (OX > 1) { // 마당 바깥은 나무 숲
+      ctx.fillStyle = '#4E8A45'; ctx.fillRect(0, 0, OX, H); ctx.fillRect(OX + FW, 0, W - OX - FW, H);
+      ctx.fillStyle = INK; ctx.fillRect(OX - 3, 0, 3, H); ctx.fillRect(OX + FW, 0, 3, H);
+    }
     for (const it of items) acorn(ctx, it);
     ctx.globalAlpha = inv > 0 && Math.floor(inv * 10) % 2 ? 0.4 : 1;
     face(ctx, px, H - 70, PR(), { hurt: inv > 0.6 });
@@ -1334,9 +1341,9 @@ function makeAcorn(api) {
     runBest: () => dodged,
     down: (x) => { tx = x; },
     move: (x, y, pressed) => { if (pressed || api.mouse) tx = x; },
-    nudge: (dir) => { tx += dir * W * 0.18; },
+    nudge: (dir) => { tx += dir * FW * 0.18; },
     key: (k, down) => { if (k === 'ArrowLeft' || k === 'a') keys.l = down; if (k === 'ArrowRight' || k === 'd') keys.r = down; },
-    debug: () => ({ px, items: items.map((i) => ({ x: i.x, y: i.y })), dodged, life, H, W }),
+    debug: () => ({ px, items: items.map((i) => ({ x: i.x, y: i.y })), dodged, life, H, W, FW, OX }),
   };
 }
 
@@ -1550,26 +1557,30 @@ function makeRope(api) {
 /* =================== 랭킹 게임 J. 리프팅 =================== */
 // 떨어지는 공을 탭해서 띄운다. 바닥에 닿으면 끝. 띄울수록 빨라진다
 function makeLift(api) {
-  let W, H, ball, score, floats, dead, groundY, started;
+  let W, H, ball, score, floats, dead, groundY, started, cool;
   function reset() {
     ({ W, H } = api);
     groundY = H - 50;
     ball = { x: W / 2, y: H * 0.3, vx: 0, vy: 0, r: Math.max(22, Math.min(W, H) * 0.065), rot: 0 };
-    score = 0; floats = []; dead = false; started = false;
+    score = 0; floats = []; dead = false; started = false; cool = 0;
     api.score('0번');
   }
   const G = () => H * (1.35 + Math.min(1.1, score * 0.02));
+  // 올라가는 공은 다시 못 참 (연타 방지) · 찬 뒤 0.25초는 무시
   function kick(x, y) {
-    if (dead) return;
+    if (dead || cool > 0) return;
+    if (started && ball.vy < 0) return;
     const d = Math.hypot(x - ball.x, y - ball.y);
     if (d > ball.r * 1.9) return;
     started = true;
+    cool = 0.25;
     ball.vy = -Math.sqrt(2 * G() * H * 0.42) * rand(0.95, 1.05);
     ball.vx = clamp((ball.x - x) * 5, -W * 0.5, W * 0.5) + rand(-W * 0.12, W * 0.12);
     score++; api.score(`${score}번`); api.buzz(6);
     if (score % 10 === 0) floatText(floats, `${score}번`, W / 2, H * 0.25);
   }
   function update(dt) {
+    cool = Math.max(0, cool - dt);
     if (dead || !started) return;
     ball.vy += G() * dt;
     ball.x += ball.vx * dt; ball.y += ball.vy * dt; ball.rot += ball.vx * dt * 0.02;
@@ -1596,8 +1607,8 @@ function makeLift(api) {
     reset, update, draw,
     runBest: () => score,
     down: kick,
-    key: (k, down, rep) => { if (down && !rep && k === ' ') kick(ball.x, ball.y + ball.r * 0.5); },
-    debug: () => ({ ball: { x: ball.x, y: ball.y, vy: ball.vy, r: ball.r }, score, dead, H, groundY }),
+    // 키보드로는 못 참: 키는 조준 없이 항상 맞아서 연타하면 끝없이 이어짐. 공을 직접 탭·클릭해야 함
+    debug: () => ({ ball: { x: ball.x, y: ball.y, vy: ball.vy, r: ball.r }, score, dead, H, groundY, cool }),
   };
 }
 
@@ -1972,7 +1983,7 @@ export const GAMES = {
   numbers: { title: '진료 번호표 순서대로', goal: '1부터 차례로 누르기', how: '흩어진 번호를 1부터 순서대로 탭 · 단계마다 번호가 하나씩 늘어요 · 틀리거나 시간이 끝나면 하트 -1', win: '', lose: '순서 꼬임', make: makeNumbers },
   stroop: { title: '연아샘 색깔 맞히기', goal: '글자 말고 글자 색 고르기', how: '글자가 쓰인 색을 아래 버튼에서 고르기 (키보드 1~4) · 갈수록 시간이 짧아져요 · 틀리면 하트 -1', win: '', lose: '헷갈림', make: makeStroop },
   rope: { title: '줄넘기', goal: '걸릴 때까지 넘기', how: '줄이 발밑으로 올 때 탭 또는 스페이스 · 넘을수록 줄이 빨라져요 · 한 번 걸리면 끝', win: '', lose: '줄에 걸림', make: makeRope },
-  lift: { title: '리프팅', goal: '공 떨어뜨리지 않기', how: '떨어지는 공을 탭해서 띄우기 · 공의 옆을 차면 반대쪽으로 날아가요 · 바닥에 닿으면 끝', win: '', lose: '공 떨어뜨림', make: makeLift },
+  lift: { title: '리프팅', goal: '공 떨어뜨리지 않기', how: '떨어지는 공을 탭(컴퓨터는 클릭)해서 띄우기 · 올라가는 공은 못 차요 · 공의 옆을 차면 반대쪽으로 날아가요 · 바닥에 닿으면 끝', win: '', lose: '공 떨어뜨림', make: makeLift },
   snake: { title: '김밥 꼬리잡기', goal: '김밥 먹고 길어지기', how: '밀어서(스와이프) 또는 화살표 키로 방향 바꾸기 · 짧게 탭하면 탭한 쪽으로 꺾어요 · 벽이나 꼬리에 닿으면 끝', win: '', lose: '쿵', make: makeSnake },
   bridge: { title: '백양로 다리 놓기', goal: '막대로 다음 잔디까지 건너기', how: '꾹 누르면 막대가 자라고 떼면 넘어져요 · 다음 잔디에 닿게 · 모자라거나 넘치면 풍덩', win: '', lose: '풍덩', make: makeBridge },
   orbit: { title: '빙글빙글', goal: '햇님 모으기', how: '얼굴이 원을 따라 돌아요 · 탭 또는 스페이스로 방향 바꾸기 · 노란 햇님은 먹고 빨간 알람은 피하기', win: '', lose: '알람에 부딪힘', make: makeOrbit },

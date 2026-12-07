@@ -377,3 +377,12 @@ select.field { appearance: none; -webkit-appearance: none; background-image: lin
 .rnbox label { font-weight: 900; font-size: .9rem; display: grid; gap: .3rem; }
 .mycoin.adm .sub { grid-column: 1 / -1; line-height: 2; }
 .mycoin .sub .linkbtn + .linkbtn { margin-left: .5rem; }
+
+/* 1등 한마디 */
+.board .shout { display: block; margin-top: .15rem; font-size: .8rem; font-weight: 800; color: var(--sun); overflow-wrap: anywhere; }
+.shbox .row { gap: .5rem; }
+.shbox .row .field { flex: 1 1 auto; min-width: 0; }
+.shbox .row .btn { flex: none; }
+.shbox .count { font-variant-numeric: tabular-nums; }
+.feed li.shout .ic { background: var(--gold); color: #111; border-color: #111; }
+@media (prefers-color-scheme: dark) { .board .shout { color: #8FB6F0; } }

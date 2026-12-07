@@ -1465,7 +1465,7 @@ function makeStroop(api) {
     rr(ctx, (W - bw) / 2 + 2, 60, Math.max(0, (bw - 4) * (left / limit)), 8, 4);
     ctx.fillStyle = left / limit < 0.3 ? MOUTH : '#2E9E5B'; ctx.fill();
     label(ctx, '글자 색은?', W / 2, H * 0.17, 18, '#6B6B60');
-    ctx.font = `900 ${Math.min(96, W * 0.24)}px ${FONT}`;
+    ctx.font = `900 ${Math.min(96, W * 0.24, H * 0.16)}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = COLS[ink][1];
     ctx.fillText(COLS[word][0], W / 2, H * 0.36);
@@ -2013,6 +2013,11 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
   document.body.append(root);
   const prevOverflow = document.documentElement.style.overflow;
   document.documentElement.style.overflow = 'hidden';
+  // 모바일: 확대된 상태(핀치·입력창 자동 확대)로 게임이 열리면 버튼이 화면 밖으로 잘림 → 게임 중엔 배율 1로 고정
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  const vpMeta = document.querySelector('meta[name="viewport"]');
+  const prevVp = vpMeta?.getAttribute('content');
+  if (vpMeta) vpMeta.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
   const stage = root.querySelector('.game-stage');
   const canvas = root.querySelector('canvas');
   const layer = root.querySelector('.game-layer');
@@ -2144,6 +2149,7 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
     removeEventListener('keyup', onKey);
     root.remove();
     document.documentElement.style.overflow = prevOverflow;
+    if (vpMeta && prevVp) vpMeta.setAttribute('content', prevVp);
     RNG = Math.random;
     if (onClose) onClose(phase === 'clear');
   }

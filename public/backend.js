@@ -1,7 +1,8 @@
 // 연아샘 랭킹 — 데이터 규칙 (저장소 어댑터 위에서 돎: store-firebase.js 또는 store-mock.js)
 // 코인: 한 판 +1 · 게임 1등 신기록 +100 · 1코인 걸기(1% 99코인) · 매일 정오 투표 최다득표 -100 · 대전(판돈 걸고 1등이 다 가져감) · 이름 바꾸기 -50
 // 관리자(admins/<uid>)는 게임을 안 하므로 순위·참가자 목록·소식에서 숨김
-export const RULES = { play: 1, record: 100, bet: 1, jackpot: 99, odds: 100, penalty: 100, rename: 50 };
+// 정치: 투표는 하루 2번(정오·자정) · 20코인 내면 그 회차에 나를 찍은 사람 보기 · 코인 선물 · 긴급 탄핵(50코인, 1시간)
+export const RULES = { play: 1, record: 100, bet: 1, jackpot: 99, odds: 100, penalty: 100, rename: 50, reveal: 20, impeach: 50, impeachMin: 3, impeachMinutes: 60 };
 export const NAME_MAX = 5;
 export const CHAT_MAX = 100;
 export const SHOUT_MAX = 30; // 1등 한마디 (코인 1등, 게임별 1등)
@@ -36,14 +37,18 @@ const authErr = (ex) => {
   return fail('server');
 };
 
-// 투표 회차: 정오(한국 시간)에 닫힘. 회차 이름 = 닫히는 날짜
+// 투표 회차: 하루 2번(한국 시간 정오·자정)에 닫힘
+//   'YYYY-MM-DD'  = 그날 0시~12시, 정오에 마감 (예전 이름 그대로)
+//   'YYYY-MM-DDn' = 그날 12시~24시, 자정에 마감. 글자 순서도 시간 순서와 같음 (D < Dn < D+1)
 export function roundOf(t) {
   const d = new Date(t + KST);
-  let day = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-  if (d.getUTCHours() >= 12) day += 86400e3;
-  return new Date(day).toISOString().slice(0, 10);
+  const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString().slice(0, 10);
+  return d.getUTCHours() < 12 ? day : `${day}n`;
 }
-export const closeAt = (round) => Date.parse(`${round}T12:00:00+09:00`);
+export const closeAt = (round) => (round.endsWith('n')
+  ? Date.parse(`${round.slice(0, 10)}T00:00:00+09:00`) + 86400e3
+  : Date.parse(`${round}T12:00:00+09:00`));
+const IMPEACH_MS = RULES.impeachMinutes * 60e3;
 
 function tally(votes) {
   const t = {};
@@ -78,8 +83,8 @@ export function createBackend(store) {
   let me = null;
   let onState = () => {};
   let onStatus = () => {};
-  const raw = { players: null, best: null, feed: null, admins: null, rooms: null, votes: null, penalties: null };
-  const NEED = ['players', 'best', 'feed', 'rooms', 'votes', 'penalties'];
+  const raw = { players: null, best: null, feed: null, admins: null, rooms: null, votes: null, penalties: null, gifts: null, impeach: null, reveals: null };
+  const NEED = ['players', 'best', 'feed', 'rooms', 'votes', 'penalties', 'gifts', 'impeach', 'reveals'];
   let state = null;
 
   function build() {
@@ -94,6 +99,21 @@ export function createBackend(store) {
       penLog.push({ round, targets: ts.map((uid) => ({ uid, name: (pl[uid] && pl[uid].name) || '(나감)', votes: p.targets[uid] })), total: (p && p.total) || 0 });
     }
     penLog.sort((a, b) => (a.round < b.round ? 1 : -1));
+    const adm0 = raw.admins || {};
+    const impeach = Object.entries(raw.impeach || {}).filter(([, x]) => x && x.by && x.target).map(([id, x]) => {
+      const vs = Object.entries(x.votes || {}).filter(([u]) => pl[u] && !adm0[u]);
+      const res = x.result || null;
+      if (res && res.passed) penCount[x.target] = (penCount[x.target] || 0) + 1;
+      return {
+        id, by: x.by, byName: (pl[x.by] && pl[x.by].name) || '(나감)', target: x.target, targetName: (pl[x.target] && pl[x.target].name) || '(나감)',
+        at: x.at || 0, endAt: x.endAt || 0, yes: vs.filter(([, v]) => v === true).length, no: vs.filter(([, v]) => v === false).length,
+        mine: me ? (x.votes || {})[me.key] : undefined, result: res, refunded: !!x.refunded, open: !res && now < (x.endAt || 0),
+      };
+    }).sort((a, b) => b.at - a.at);
+    // 나를 찍은 사람: 20코인 내고 연 회차만 (reveals/<회차>/<나>)
+    const votersFor = (round) => (me ? Object.entries((raw.votes || {})[round] || {}).filter(([, t]) => t === me.key).map(([v]) => (pl[v] && pl[v].name) || '(나감)') : []);
+    const revealed = (round) => !!(me && ((raw.reveals || {})[round] || {})[me.key]);
+    for (const x of penLog) { x.forMe = votersFor(x.round).length; x.revealed = revealed(x.round); x.who = x.revealed ? votersFor(x.round) : null; }
     const adm = raw.admins || {};
     const players = Object.entries(pl).filter(([uid, p]) => p && p.name && !adm[uid]).map(([uid, p]) => ({
       name: p.name, key: uid, at: p.at || 0, rawCoins: p.coins || 0,
@@ -114,15 +134,15 @@ export function createBackend(store) {
     const rooms = Object.entries(raw.rooms || {}).filter(([, r]) => r && r.game && r.host).map(([id, r]) => roomOf(id, r, now)).sort((a, b) => b.at - a.at);
     const round = roundOf(now);
     const votes = (raw.votes || {})[round] || {};
-    const vote = { round, closesAt: closeAt(round), tally: tally(votes), voters: Object.keys(votes).length, mine: me ? votes[me.key] || '' : '' };
-    state = { storage: store.kind, now, rules: RULES, players, best, feed, rooms, vote, penalties: penLog, admins: adm, amAdmin: !!(me && adm[me.key]) };
+    const vote = { round, closesAt: closeAt(round), tally: tally(votes), voters: Object.keys(votes).length, mine: me ? votes[me.key] || '' : '', revealed: revealed(round), who: revealed(round) ? votersFor(round) : null };
+    state = { storage: store.kind, now, rules: RULES, players, best, feed, rooms, vote, penalties: penLog, impeach, admins: adm, amAdmin: !!(me && adm[me.key]) };
     return state;
   }
   let emitT = 0;
   const emit = () => {
     if (NEED.some((k) => raw[k] === null)) return;
     clearTimeout(emitT);
-    emitT = setTimeout(() => { onState(build()); settle(); battleChores(); }, 0);
+    emitT = setTimeout(() => { onState(build()); settle(); battleChores(); politicsChores(); }, 0);
   };
 
   // 지난 회차 정산: 정오가 지난 뒤 처음 들어온 사람이 한 번만 기록 (penalties/<회차> 가 없을 때만)
@@ -175,6 +195,31 @@ export function createBackend(store) {
       }
     } catch { /* 다음 기회에 */ } finally { chores = false; }
   }
+  // 정치 뒷정리: 끝난 탄핵 결과 내기(아무나 한 번) · 가결되면 연 사람이 50코인 돌려받기 · 나에게 온 선물 받기
+  let pchores = false;
+  async function politicsChores() {
+    if (pchores || !me || !state) return;
+    pchores = true;
+    try {
+      const now = store.now();
+      for (const x of state.impeach) {
+        if (!x.result && now >= x.endAt) {
+          const passed = x.yes > x.no && x.yes >= RULES.impeachMin;
+          const r = await store.tx(`impeach/${x.id}/result`, (cur) => (cur ? undefined : { passed, yes: x.yes, no: x.no, at: now, by: me.key })).catch(() => ({}));
+          if (r.committed) await store.push('feed', { t: now, kind: 'impeached', who: x.targetName, by: x.byName, passed, yes: x.yes, no: x.no, coins: passed ? RULES.penalty : RULES.impeach });
+        }
+        if (x.result && x.result.passed && x.by === me.key && !x.refunded) {
+          const c = await store.tx(`impeach/${x.id}/refunded`, (cur) => (cur ? undefined : true));
+          if (c.committed) await refund(RULES.impeach);
+        }
+      }
+      for (const [id, g] of Object.entries(raw.gifts || {})) {
+        if (!g || g.to !== me.key || g.claimed) continue;
+        const c = await store.tx(`gifts/${id}/claimed`, (cur) => (cur ? undefined : true));
+        if (c.committed) await store.tx(`players/${me.key}/coins`, (v) => (v || 0) + (Math.trunc(Number(g.amount)) || 0));
+      }
+    } catch { /* 다음 기회에 */ } finally { pchores = false; }
+  }
   async function pay(amount) {
     if (!amount) return;
     const uid = me.key;
@@ -226,6 +271,7 @@ export function createBackend(store) {
       const sub = (key, opts) => store.on(key, (v) => { if (v === undefined) { onStatus(false); return; } raw[key] = v || {}; emit(); }, opts);
       sub('players'); sub('best'); sub('feed', { last: FEED_LEN }); sub('rooms', { last: ROOMS_LEN });
       sub('votes'); sub('penalties'); sub('admins');
+      sub('gifts', { last: 60 }); sub('impeach', { last: 20 }); sub('reveals');
       store.onConnected((on) => onStatus(on));
       // 정오가 지나면 화면 회차 갱신 + 정산
       setInterval(() => { if (state && roundOf(store.now()) !== state.vote.round) emit(); }, 15000);
@@ -233,6 +279,7 @@ export function createBackend(store) {
       setInterval(() => {
         if (!state) return;
         const now = store.now();
+        if (state.impeach.some((x) => !x.result && now >= x.endAt)) { emit(); return; }
         if (state.rooms.some((r) => (r.phase === 'count' && now >= r.startAt) || (r.phase === 'play' && now > r.endAt + BATTLE.grace) || (r.phase === 'wait' && now - r.at > BATTLE.waitTTL))) emit();
       }, 1000);
     },
@@ -385,6 +432,50 @@ export function createBackend(store) {
       await store.set(`votes/${round}/${uid}`, target || null);
     },
 
+    // 20코인 내고 그 회차에 나를 찍은 사람 보기 (지금 회차면 마감 전까지 새로 찍는 사람도 보임)
+    async reveal(round) {
+      const uid = myUid();
+      if (((raw.reveals || {})[round] || {})[uid]) return;
+      await pay(RULES.reveal);
+      try { await store.set(`reveals/${round}/${uid}`, true); } catch (ex) { await refund(RULES.reveal); throw ex; }
+    },
+    // 코인 선물: 내 코인에서 빼고 gifts에 남기면 받는 사람 브라우저가 가져감. 소식에 공개
+    async gift(target, amount) {
+      const uid = myUid();
+      const n = Math.trunc(Number(amount));
+      if (!Number.isFinite(n) || n < 1) throw fail('bad_amount');
+      if (!target || target === uid) throw fail('self_target');
+      const pl = raw.players || {};
+      if (!pl[target] || isAdmin(target)) throw fail('no_target');
+      await pay(n);
+      const at = store.now();
+      try { await store.push('gifts', { from: uid, to: target, amount: n, at }); } catch (ex) { await refund(n); throw ex; }
+      await store.push('feed', { t: at, kind: 'gift', who: me.name, to: pl[target].name, coins: n });
+    },
+    // 긴급 탄핵: 50코인 내고 열면 1시간 찬반 투표 (연 사람은 자동 찬성)
+    async impeach(target) {
+      const uid = myUid();
+      if (!target || target === uid) throw fail('self_target');
+      const pl = raw.players || {};
+      if (!pl[target] || isAdmin(target)) throw fail('no_target');
+      // 화면 상태(state)는 한 박자 늦을 수 있어서 받은 데이터(raw)로 바로 확인
+      const nowT = store.now();
+      const open = Object.values(raw.impeach || {}).filter((x) => x && !x.result && nowT < (x.endAt || 0));
+      if (open.some((x) => x.by === uid)) throw fail('impeach_mine');
+      if (open.some((x) => x.target === target)) throw fail('impeach_dup');
+      await pay(RULES.impeach);
+      const at = store.now();
+      try { await store.push('impeach', { by: uid, target, at, endAt: at + IMPEACH_MS, votes: { [uid]: true } }); } catch (ex) { await refund(RULES.impeach); throw ex; }
+      await store.push('feed', { t: at, kind: 'impeach', who: me.name, target: pl[target].name, coins: RULES.impeach });
+    },
+    async impeachVote(id, yes) {
+      myUid();
+      const x = (raw.impeach || {})[id];
+      if (!x || x.result || store.now() >= (x.endAt || 0)) throw fail('closed');
+      if (x.by === me.key) throw fail('impeach_own');
+      await store.set(`impeach/${id}/votes/${me.key}`, !!yes);
+    },
+
     // 대전
     myRoom,
     async createRoom(game, stake) {
@@ -459,11 +550,11 @@ export function createBackend(store) {
         for (const g of Object.keys(GAMES)) up[`best/${g}/${t}`] = null;
         await store.update(up);
       } else if (op === 'reset') {
-        const up = { best: null, feed: null, votes: null, penalties: null, rooms: null };
+        const up = { best: null, feed: null, votes: null, penalties: null, rooms: null, gifts: null, impeach: null, reveals: null };
         for (const k of Object.keys(pl)) Object.assign(up, { [`players/${k}/coins`]: 0, [`players/${k}/plays`]: 0, [`players/${k}/bets`]: 0 });
         await store.update(up);
       } else if (op === 'wipe') {
-        await store.update({ best: null, feed: null, players: null, names: null, votes: null, penalties: null, rooms: null });
+        await store.update({ best: null, feed: null, players: null, names: null, votes: null, penalties: null, rooms: null, gifts: null, impeach: null, reveals: null });
       } else throw fail('bad_op');
     },
     adminHelp: 'Firebase 콘솔 → Realtime Database → 데이터에서 admins 아래에 내 uid: true 를 넣으면 관리자가 돼요',

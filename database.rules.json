@@ -14,7 +14,10 @@
       ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
       "$uid": {
         ".write": "auth != null && (auth.uid === $uid || root.child('admins').child(auth.uid).exists())",
-        ".validate": "newData.child('name').isString() && (newData.child('name').val().length <= 5 || newData.child('name').val() === data.child('name').val()) && newData.child('coins').isNumber() && newData.child('coins').val() >= 0"
+        ".validate": "newData.child('name').isString() && (newData.child('name').val().length <= 5 || newData.child('name').val() === data.child('name').val()) && newData.child('coins').isNumber() && newData.child('coins').val() >= 0",
+        "msg": {
+          ".validate": "newData.isString() && newData.val().length <= 30"
+        }
       }
     },
     "best": {
@@ -22,7 +25,10 @@
       "$game": {
         "$uid": {
           ".write": "auth != null && (auth.uid === $uid || root.child('admins').child(auth.uid).exists())",
-          ".validate": "newData.child('best').isNumber() && newData.child('best').val() >= 1 && (!data.exists() || newData.child('best').val() >= data.child('best').val())"
+          ".validate": "newData.child('best').isNumber() && newData.child('best').val() >= 1 && (!data.exists() || newData.child('best').val() >= data.child('best').val())",
+          "msg": {
+            ".validate": "newData.isString() && newData.val().length <= 30"
+          }
         }
       }
     },
@@ -89,6 +95,47 @@
         "result": {
           ".write": "auth != null && !data.exists() && data.parent().child('players').child(auth.uid).exists()",
           ".validate": "newData.hasChildren(['pot', 'at', 'by']) && newData.child('by').val() === auth.uid"
+        }
+      }
+    },
+    "gifts": {
+      ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
+      "$id": {
+        ".write": "auth != null && !data.exists() && newData.child('from').val() === auth.uid && root.child('players').child(auth.uid).exists()",
+        ".validate": "newData.hasChildren(['from', 'to', 'amount', 'at']) && newData.child('to').isString() && newData.child('to').val() !== newData.child('from').val() && root.child('players').child(newData.child('to').val()).exists() && newData.child('amount').isNumber() && newData.child('amount').val() >= 1",
+        "claimed": {
+          ".write": "auth != null && !data.exists() && data.parent().child('to').val() === auth.uid",
+          ".validate": "newData.val() === true"
+        }
+      }
+    },
+    "impeach": {
+      ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
+      "$id": {
+        ".write": "auth != null && !data.exists() && newData.child('by').val() === auth.uid && root.child('players').child(auth.uid).exists()",
+        ".validate": "newData.hasChildren(['by', 'target', 'at', 'endAt']) && newData.child('target').isString() && newData.child('target').val() !== newData.child('by').val() && newData.child('endAt').isNumber()",
+        "votes": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('players').child(auth.uid).exists() && data.parent().parent().child('by').val() !== auth.uid && !data.parent().parent().child('result').exists() && now < data.parent().parent().child('endAt').val() + 10000",
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "result": {
+          ".write": "auth != null && !data.exists() && root.child('players').child(auth.uid).exists() && now >= data.parent().child('endAt').val() - 60000",
+          ".validate": "newData.hasChildren(['passed', 'at', 'by']) && newData.child('by').val() === auth.uid"
+        },
+        "refunded": {
+          ".write": "auth != null && !data.exists() && data.parent().child('by').val() === auth.uid",
+          ".validate": "newData.val() === true"
+        }
+      }
+    },
+    "reveals": {
+      ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
+      "$round": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.val() === true"
         }
       }
     }

@@ -56,7 +56,7 @@ $('#logo').innerHTML = TOOTH;
 $('#logo').addEventListener('click', (e) => { const l = e.currentTarget; l.classList.remove('boing'); void l.getBoundingClientRect(); l.classList.add('boing'); });
 
 /* ================= 상태 ================= */
-const TABS = [['dash', '홈'], ['games', '게임'], ['vote', '투표'], ['battle', '대전'], ['gacha', '뽑기']];
+const TABS = [['dash', '홈'], ['games', '게임'], ['vote', '정치'], ['battle', '대전'], ['gacha', '뽑기']];
 const S = {
   data: null,
   me: null, // { name, key }
@@ -74,6 +74,7 @@ const S = {
   gameHandle: null,
   busy: {},
   err: {},
+  pol: {},
 };
 const myKey = () => (S.me ? S.me.key : '');
 const mine = () => (S.data && S.me ? S.data.players.find((p) => p.key === myKey()) : null);
@@ -95,6 +96,8 @@ const ERR = {
   empty: '내용을 적어 주세요', no_room: '없어진 방이에요', in_room: '이미 들어가 있는 대전 방이 있어요', started: '이미 시작한 방이에요',
   not_host: '방장만 시작할 수 있어요', alone: '2명 이상 모여야 시작해요',
   same_name: '지금 이름과 같아요', name_taken: '이미 누가 쓰는 닉네임이에요', not_first: '지금 1등만 남길 수 있어요',
+  bad_amount: '코인 수를 확인해 주세요', self_target: '나는 고를 수 없어요', impeach_mine: '내가 연 탄핵이 아직 진행 중이에요',
+  impeach_dup: '그 사람은 이미 탄핵 투표 중이에요', impeach_own: '내가 연 탄핵은 자동으로 찬성이에요', closed: '이미 끝난 투표예요',
 };
 const errText = (ex) => ERR[ex && ex.code] || '잠시 뒤 다시 해 주세요';
 
@@ -108,7 +111,7 @@ function take(state) {
   if (prevFeed != null) {
     for (const ev of state.feed.filter((x) => x.t > prevFeed).reverse()) {
       if (S.me && ev.who === S.me.name) continue;
-      if (['record', 'jackpot', 'join', 'penalty', 'room', 'battle', 'rename', 'shout'].includes(ev.kind)) toast(feedText(ev));
+      if (['record', 'jackpot', 'join', 'penalty', 'room', 'battle', 'rename', 'shout', 'gift', 'impeach', 'impeached'].includes(ev.kind)) toast(feedText(ev));
     }
   }
   S.seenFeed = Math.max(prevFeed || 0, topFeed);
@@ -230,16 +233,22 @@ function left(ms) {
   const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   return hh ? `${hh}시간 ${mm}분 남음` : `${mm}분 ${String(ss).padStart(2, '0')}초 남음`;
 }
-const roundLabel = (r) => `${Number(r.slice(5, 7))}/${Number(r.slice(8, 10))} 정오`;
+// 회차 이름: 'YYYY-MM-DD' = 그날 낮 12시 마감, 'YYYY-MM-DDn' = 그날 밤 12시 마감
+const roundLabel = (r) => `${Number(r.slice(5, 7))}/${Number(r.slice(8, 10))} ${r.endsWith('n') ? '밤' : '낮'} 12시`;
 function feedText(ev) {
   const g = G[ev.game];
   if (ev.kind === 'join') return `<b>${esc(ev.who)}</b>님이 들어왔어요`;
+  if (ev.kind === 'gift') return `<b>${esc(ev.who)}</b>님이 <b>${esc(ev.to)}</b>님에게 ${ev.coins}코인 선물`;
+  if (ev.kind === 'impeach') return `<b>${esc(ev.who)}</b>님이 <b>${esc(ev.target)}</b>님 탄핵 투표를 열었어요 · 1시간 · 정치 탭에서 찬반 투표`;
+  if (ev.kind === 'impeached') return ev.passed
+    ? `<b>${esc(ev.who)}</b>님 탄핵 가결 (찬성 ${ev.yes} · 반대 ${ev.no}) · -${ev.coins}코인`
+    : `<b>${esc(ev.who)}</b>님 탄핵 부결 (찬성 ${ev.yes} · 반대 ${ev.no}) · 연 사람 ${esc(ev.by)}님 -${ev.coins}코인`;
   if (ev.kind === 'shout') return `<b>${esc(ev.who)}</b>님 (${ev.game ? `${esc(g ? g.name : '')} 1등` : '코인 1등'}) 한마디: “${esc(ev.text)}”`;
   if (ev.kind === 'rename') return `<b>${esc(ev.from)}</b>님이 이름을 <b>${esc(ev.who)}</b>(으)로 바꿨어요 · -${ev.coins}코인`;
   if (ev.kind === 'jackpot') return `<b>${esc(ev.who)}</b>님 코인 뽑기 1% 당첨 · +${ev.coins}코인`;
   if (ev.kind === 'room') return `<b>${esc(ev.who)}</b>님이 대전 방을 열었어요 · ${esc(g ? g.name : '')} · 판돈 ${ev.coins}코인`;
   if (ev.kind === 'battle') return `<b>${esc(ev.who)}</b>님 ${esc(g ? g.name : '')} 대전 승리 (${ev.n}명, ${esc(g ? g.fmt(ev.value) : ev.value)}) · +${ev.coins}코인`;
-  if (ev.kind === 'penalty') return `<b>${esc(ev.who)}</b>님 정오 투표 최다득표 (${ev.votes}표) · -${ev.coins}코인`;
+  if (ev.kind === 'penalty') return `<b>${esc(ev.who)}</b>님 투표 최다득표 (${ev.votes}표) · -${ev.coins}코인`;
   if (ev.kind === 'record') return `<b>${esc(ev.who)}</b>님 ${esc(g ? g.name : '')} 1등 신기록 ${esc(g ? g.fmt(ev.value) : ev.value)}${ev.beat ? ` · ${esc(ev.beat)}님 제침` : ''} · +${ev.coins}코인`;
   return `<b>${esc(ev.who)}</b>님 ${esc(g ? g.name : '')} 내 신기록 ${esc(g ? g.fmt(ev.value) : ev.value)} · ${ev.rank}등`;
 }
@@ -263,7 +272,7 @@ function rankRow(i, who, pts, sub, isMe, cls = '', shout = '') {
 }
 // 입력 중이면 다시 그리기를 미뤘다가 손을 떼면 그림
 let dirty = false;
-const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin, .chat, .rnbox, .shbox'); };
+const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('#main').contains(a) && !a.closest('.join, .admin, .chat, .rnbox, .shbox'); };
 document.addEventListener('focusout', () => setTimeout(() => { if (dirty && !typing()) render(); }, 0));
 function render() {
   renderStatus();
@@ -293,7 +302,7 @@ function setKids(box, kids) {
 function setTab(id) { S.tab = id; sess.set('rg:tab', id); render(); }
 function tabsBar() {
   const d = S.data;
-  const noVote = d && S.me && !d.vote.mine;
+  const noVote = d && S.me && !d.amAdmin && (!d.vote.mine || d.impeach.some((x) => x.open && x.by !== myKey() && x.mine === undefined));
   const inRoom = backend.myRoom();
   const open = d ? d.rooms.filter((r) => r.phase === 'wait' && !r.players.some((p) => p.uid === myKey())).length : 0;
   const badge = { battle: inRoom ? '●' : open ? String(open) : '', vote: noVote ? '!' : '' };
@@ -426,7 +435,7 @@ function dashView() {
   const r = d.rules;
   out.push(h('section', { class: 'card2' },
     h('div', { class: 'card2-head' }, h('h3', {}, '코인 순위'),
-      h('div', { class: 'rules' }, h('span', { class: 'chip-s' }, `한 판 +${r.play}`), h('span', { class: 'chip-s' }, `1등 신기록 +${r.record}`), h('span', { class: 'chip-s' }, `뽑기 ${100 / r.odds}% ${r.jackpot}`), h('span', { class: 'chip-s red' }, `정오 투표 -${r.penalty}`))),
+      h('div', { class: 'rules' }, h('span', { class: 'chip-s' }, `한 판 +${r.play}`), h('span', { class: 'chip-s' }, `1등 신기록 +${r.record}`), h('span', { class: 'chip-s' }, `뽑기 ${100 / r.odds}% ${r.jackpot}`), h('span', { class: 'chip-s red' }, `투표·탄핵 -${r.penalty}`))),
     d.players.length
       ? h('ol', { class: 'board coins' }, ...d.players.map((p, i) => rankRow(i, p.name, `${p.coins.toLocaleString()}코인`,
         `1등 ${p.firsts}개 · ${p.plays}판 · 뽑기 ${p.bets}번${p.penalties ? ` · 벌점 ${p.penalties}회` : ''}`, p.key === myKey(), p.coins < 0 ? 'neg' : '', i === 0 ? p.msg : '')))
@@ -447,13 +456,13 @@ function voteMini() {
   const v = S.data.vote;
   const top = Object.entries(v.tally).sort((a, b) => b[1] - a[1])[0];
   return h('button', { type: 'button', class: 'card2 votemini', onclick: () => setTab('vote') },
-    h('span', { class: 'vm-t' }, '오늘의 투표'),
+    h('span', { class: 'vm-t' }, `투표 · ${roundLabel(v.round)} 마감`),
     h('span', { class: 'vm-s' }, top ? `지금 1위 ${nameOf(top[0])} ${top[1]}표 · ` : '아직 표 없음 · ', h('span', { 'data-left': v.closesAt }, left(v.closesAt - storeImpl.now()))),
     h('span', { class: 'vm-go' }, v.mine ? `내 표: ${nameOf(v.mine)}` : '투표하러 가기'));
 }
 function feedCard() {
   const d = S.data;
-  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리', rename: '이름', shout: '한마디' };
+  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리', rename: '이름', shout: '한마디', gift: '선물', impeach: '탄핵', impeached: '탄핵' };
   return h('section', { class: 'card2' },
     h('div', { class: 'card2-head' }, h('h3', {}, '실시간 소식')),
     d.feed.length ? h('ul', { class: 'feed' }, ...d.feed.slice(0, 20).map((ev) => {
@@ -492,12 +501,21 @@ function gamesView() {
 function voteView() {
   const d = S.data;
   const v = d.vote;
+  const r = d.rules;
+  const me = mine();
   const rows = d.players.map((p) => ({ p, n: v.tally[p.key] || 0 })).sort((a, b) => b.n - a.n || a.p.name.localeCompare(b.p.name));
   const max = Math.max(1, ...rows.map((x) => x.n));
+  const forMe = v.tally[myKey()] || 0;
+  const revealBtn = (round) => h('button', { type: 'button', class: 'btn small', disabled: !!S.busy.rv || !me || me.coins < r.reveal,
+    onclick: () => { if (confirm(`${r.reveal}코인을 내고 ${roundLabel(round)} 회차에 나를 찍은 사람을 볼까요?`)) act('rv', () => backend.reveal(round)); } }, `${r.reveal}코인 내고 보기`);
   const card = h('section', { class: 'card2 vote' },
-    h('div', { class: 'card2-head' }, h('h3', {}, '오늘의 투표'), h('span', { class: 'chip-s red' }, `최다득표 -${d.rules.penalty}코인`)),
-    h('p', { class: 'muted' }, `매일 정오(12시)에 마감돼요. 가장 많이 뽑힌 사람은 코인 ${d.rules.penalty}개를 잃어요. 동점이면 모두 잃어요. 마감 전에는 표를 바꿀 수 있어요.`),
+    h('div', { class: 'card2-head' }, h('h3', {}, '투표'), h('span', { class: 'chip-s red' }, `최다득표 -${r.penalty}코인`)),
+    h('p', { class: 'muted' }, `하루 2번, 낮 12시와 밤 12시에 마감돼요. 가장 많이 뽑힌 사람은 코인 ${r.penalty}개를 잃어요. 동점이면 모두 잃어요. 마감 전에는 표를 바꿀 수 있어요. 누가 누구를 찍었는지는 비밀이에요.`),
     h('p', { class: 'vt-left' }, `${roundLabel(v.round)} 마감 · `, h('b', { 'data-left': v.closesAt }, left(v.closesAt - storeImpl.now())), ` · ${v.voters}명 투표`),
+    me ? h('div', { class: 'reveal' },
+      h('span', {}, `나를 찍은 사람 ${forMe}명`),
+      v.revealed ? h('b', {}, v.who.length ? v.who.join(', ') : '아직 없음') : forMe ? revealBtn(v.round) : null) : null,
+    S.err.rv ? h('p', { class: 'g-msg bad' }, S.err.rv) : null,
     S.err.vote ? h('p', { class: 'g-msg bad' }, S.err.vote) : null,
     h('ol', { class: 'vlist' }, ...rows.map(({ p, n }) => {
       const self = p.key === myKey();
@@ -506,15 +524,76 @@ function voteView() {
         h('span', { class: 'vn' }, p.name, self ? h('em', {}, '나') : null),
         h('span', { class: 'vbar' }, h('i', { style: `width:${(n / max) * 100}%` })),
         h('span', { class: 'vc' }, `${n}표`),
-        self ? h('span', { class: 'vbtn' }) : h('button', { type: 'button', class: 'btn small vbtn' + (picked ? ' sun' : ''), disabled: !!S.busy.vote, onclick: () => act('vote', () => backend.vote(picked ? '' : p.key)) }, picked ? '내 선택' : '뽑기'));
+        self || !me ? h('span', { class: 'vbtn' }) : h('button', { type: 'button', class: 'btn small vbtn' + (picked ? ' sun' : ''), disabled: !!S.busy.vote, onclick: () => act('vote', () => backend.vote(picked ? '' : p.key)) }, picked ? '내 선택' : '뽑기'));
     })));
   const hist = h('section', { class: 'card2' },
     h('div', { class: 'card2-head' }, h('h3', {}, '지난 결과')),
-    d.penalties.length ? h('ul', { class: 'feed' }, ...d.penalties.slice(0, 14).map((x) => h('li', { class: x.targets.length ? 'penalty' : '' },
+    d.penalties.length ? h('ul', { class: 'feed hist' }, ...d.penalties.slice(0, 14).map((x) => h('li', { class: x.targets.length ? 'penalty' : '' },
       h('span', { class: 'ic' }, roundLabel(x.round)),
-      h('span', {}, x.targets.length ? `${x.targets.map((t) => t.name).join(', ')} · ${x.targets[0].votes}표 · -${d.rules.penalty}코인` : '표 없음'),
+      h('span', {}, x.targets.length ? `${x.targets.map((t) => t.name).join(', ')} · ${x.targets[0].votes}표 · -${r.penalty}코인` : '표 없음',
+        x.forMe ? h('span', { class: 'who-me' }, `나를 찍은 사람 ${x.forMe}명: `, x.revealed ? h('b', {}, x.who.join(', ')) : revealBtn(x.round)) : null),
       h('span', { class: 'tm' }, `${x.total}표`)))) : h('p', { class: 'muted' }, '아직 마감된 투표가 없어요'));
-  return [card, hist];
+  return [card, impeachCard(), giftCard(), hist];
+}
+// 고르기 칸: 나·관리자 빼고 참가자. 고른 값은 S.pol 에 남겨서 다시 그려도 유지
+function pickPerson(key) {
+  const sel = h('select', { class: 'field sm', 'aria-label': '사람 고르기' }, h('option', { value: '' }, '사람 고르기'),
+    ...S.data.players.filter((p) => p.key !== myKey()).map((p) => h('option', { value: p.key }, p.name)));
+  sel.value = S.pol[key] || '';
+  sel.addEventListener('change', () => { S.pol[key] = sel.value; });
+  return sel;
+}
+function impeachCard() {
+  const d = S.data;
+  const r = d.rules;
+  const me = mine();
+  const now = storeImpl.now();
+  const open = d.impeach.filter((x) => x.open);
+  const done = d.impeach.filter((x) => x.result).slice(0, 5);
+  const myOpen = open.some((x) => x.by === myKey());
+  return h('section', { class: 'card2 pol' },
+    h('div', { class: 'card2-head' }, h('h3', {}, '긴급 탄핵'), h('span', { class: 'chip-s red' }, `열기 ${r.impeach}코인`)),
+    h('p', { class: 'muted' }, `${r.impeach}코인을 내고 한 명을 지목하면 ${r.impeachMinutes}분 동안 찬반 투표가 열려요. 찬성이 반대보다 많고 ${r.impeachMin}표 이상이면 가결: 대상은 코인 ${r.penalty}개를 잃고, 연 사람은 ${r.impeach}코인을 돌려받아요. 부결이면 연 사람의 ${r.impeach}코인은 사라져요.`),
+    open.length ? h('ul', { class: 'imp' }, ...open.map((x) => {
+      const mineOpen = x.by === myKey();
+      return h('li', {},
+        h('div', { class: 'imp-t' }, h('b', {}, `${x.targetName} 탄핵`), h('span', { class: 'muted' }, ` · ${x.byName}님이 엶 · 남은 시간 `), h('b', { 'data-left': x.endAt }, left(x.endAt - now))),
+        h('div', { class: 'imp-v' },
+          h('span', { class: 'imp-c' }, `찬성 ${x.yes} · 반대 ${x.no}`),
+          mineOpen || !me ? h('span', { class: 'muted small' }, mineOpen ? '내가 열었어요 (찬성)' : '') : h('span', { class: 'imp-b' },
+            h('button', { type: 'button', class: 'btn small' + (x.mine === true ? ' sun' : ''), disabled: !!S.busy.iv, onclick: () => act('iv', () => backend.impeachVote(x.id, true)) }, '찬성'),
+            h('button', { type: 'button', class: 'btn small' + (x.mine === false ? ' sun' : ''), disabled: !!S.busy.iv, onclick: () => act('iv', () => backend.impeachVote(x.id, false)) }, '반대'))));
+    })) : h('p', { class: 'muted small' }, '지금 진행 중인 탄핵이 없어요'),
+    S.err.iv ? h('p', { class: 'g-msg bad' }, S.err.iv) : null,
+    me ? h('div', { class: 'row pol-row' }, pickPerson('imp'),
+      h('button', { type: 'button', class: 'btn sun', disabled: !!S.busy.im || myOpen || me.coins < r.impeach, onclick: () => {
+        const t = S.pol.imp; if (!t) { S.err.im = '탄핵할 사람을 골라 주세요'; render(); return; }
+        if (confirm(`${r.impeach}코인을 내고 ${nameOf(t)}님 탄핵 투표를 열까요? 부결되면 ${r.impeach}코인은 돌려받지 못해요.`)) act('im', async () => { await backend.impeach(t); S.pol.imp = ''; });
+      } }, myOpen ? '내 탄핵 진행 중' : me.coins < r.impeach ? `${r.impeach}코인 필요` : '탄핵 열기')) : null,
+    S.err.im ? h('p', { class: 'g-msg bad' }, S.err.im) : null,
+    done.length ? h('ul', { class: 'feed hist' }, ...done.map((x) => h('li', { class: x.result.passed ? 'penalty' : '' },
+      h('span', { class: 'ic' }, x.result.passed ? '가결' : '부결'),
+      h('span', {}, `${x.targetName} 탄핵 · ${x.byName}님이 엶 · 찬성 ${x.result.yes} · 반대 ${x.result.no}`),
+      h('span', { class: 'tm' }, ago(x.result.at || x.endAt))))) : null);
+}
+function giftCard() {
+  const me = mine();
+  if (!me) return null;
+  const amt = h('input', { class: 'field sm', type: 'tel', inputmode: 'numeric', pattern: '[0-9]*', placeholder: '코인', 'aria-label': '보낼 코인' });
+  amt.value = S.pol.amt || '';
+  amt.addEventListener('input', () => { const v = amt.value.replace(/\D/g, '').slice(0, 6); if (v !== amt.value) amt.value = v; S.pol.amt = v; });
+  return h('section', { class: 'card2 pol' },
+    h('div', { class: 'card2-head' }, h('h3', {}, '코인 선물'), h('span', { class: 'chip-s' }, '모두에게 공개')),
+    h('p', { class: 'muted' }, `내 코인을 다른 사람에게 보내요. 동맹, 표 사기, 뇌물… 실시간 소식에 누가 누구에게 얼마 보냈는지 떠요. (내 코인 ${me.coins.toLocaleString()})`),
+    h('div', { class: 'row pol-row' }, pickPerson('gift'), amt,
+      h('button', { type: 'button', class: 'btn sun', disabled: !!S.busy.gf, onclick: () => {
+        const t = S.pol.gift; const n = Number(S.pol.amt);
+        if (!t) { S.err.gf = '받을 사람을 골라 주세요'; render(); return; }
+        if (!(n >= 1)) { S.err.gf = '보낼 코인을 적어 주세요'; render(); return; }
+        if (n > me.coins) { S.err.gf = '코인이 모자라요'; render(); return; }
+        if (confirm(`${nameOf(t)}님에게 ${n}코인을 보낼까요? 되돌릴 수 없어요.`)) act('gf', async () => { await backend.gift(t, n); S.pol.amt = ''; toast(`<b>${esc(nameOf(t))}</b>님에게 ${n}코인을 보냈어요`); });
+      } }, '보내기')),
+    S.err.gf ? h('p', { class: 'g-msg bad' }, S.err.gf) : null);
 }
 
 /* ================= 대전 ================= */

@@ -2047,11 +2047,12 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
   let timeUp = false;
   let liveT = 0;
   let liveV = -1;
+  // 레이아웃 크기(clientWidth)로 잼: getBoundingClientRect는 창이 뜨는 애니메이션(scale) 중이면 틀린 크기를 줌
+  // → 대전은 창이 뜨자마자 시작해서 게임 크기가 틀어졌었음
   function resize() {
-    const r = stage.getBoundingClientRect();
     const dpr = Math.min(2, devicePixelRatio || 1);
-    api.W = Math.max(1, r.width);
-    api.H = Math.max(1, r.height);
+    api.W = Math.max(1, stage.clientWidth);
+    api.H = Math.max(1, stage.clientHeight);
     canvas.width = Math.round(api.W * dpr);
     canvas.height = Math.round(api.H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2117,7 +2118,7 @@ export function openGame(kind, { onClear, onClose, onMilestone, onRunEnd, mem = 
     game.draw(ctx, phase === 'play' ? dt : 0);
     raf = requestAnimationFrame(loop);
   }
-  const pos = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const pos = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * (api.W / (r.width || 1)), (e.clientY - r.top) * (api.H / (r.height || 1))]; };
   const onDown = (e) => { if (phase !== 'play') return; e.preventDefault(); pressed = true; api.mouse = e.pointerType === 'mouse'; try { canvas.setPointerCapture(e.pointerId); } catch { /* 무시 */ } game.down?.(...pos(e)); };
   const onMove = (e) => { if (phase !== 'play') return; api.mouse = e.pointerType === 'mouse'; game.move?.(...pos(e), pressed); };
   const onUp = (e) => { if (phase !== 'play') return; pressed = false; game.up?.(...pos(e)); };

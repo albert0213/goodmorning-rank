@@ -449,7 +449,7 @@ function dashView() {
       const list = d.best[g.id] || [];
       return h('button', { type: 'button', class: 'gcard', onclick: () => { if (!S.me) return; S.pick = g.id; sess.set('rg:pick', g.id); setTab('games'); scrollTo({ top: 0, behavior: 'smooth' }); } },
         h('h4', {}, icon(g.icon), g.name),
-        list.length ? h('ol', { class: 'board' }, ...list.map((x, i) => rankRow(i, x.who, g.fmt(x.best), null, x.key === myKey(), '', i === 0 ? x.msg : ''))) : h('p', { class: 'empty' }, '아직 기록 없음'));
+        list.length ? h('ol', { class: 'board' }, ...list.slice(0, 3).map((x, i) => rankRow(i, x.who, g.fmt(x.best), null, x.key === myKey(), '', i === 0 ? x.msg : ''))) : h('p', { class: 'empty' }, '아직 기록 없음'));
     }))));
   out.push(feedCard());
   return out;

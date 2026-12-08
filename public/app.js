@@ -2,7 +2,7 @@
 import { openGame } from './games.js';
 import { GAME_ICONS } from './icons.js';
 import { FIREBASE_CONFIG } from './config.js';
-import { createBackend, cleanName, NAME_MAX, CHAT_MAX, SHOUT_MAX, BATTLE } from './backend.js';
+import { createBackend, cleanName, NAME_MAX, CHAT_MAX, SHOUT_MAX, BATTLE, TAX } from './backend.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 function h(tag, props, ...kids) {
@@ -97,7 +97,7 @@ const ERR = {
   not_host: '방장만 시작할 수 있어요', alone: '2명 이상 모여야 시작해요',
   same_name: '지금 이름과 같아요', name_taken: '이미 누가 쓰는 닉네임이에요', not_first: '지금 1등만 남길 수 있어요',
   bad_amount: '코인 수를 확인해 주세요', self_target: '나는 고를 수 없어요', impeach_mine: '내가 연 탄핵이 아직 진행 중이에요',
-  impeach_dup: '그 사람은 이미 탄핵 투표 중이에요', impeach_own: '내가 연 탄핵은 자동으로 찬성이에요', closed: '이미 끝난 투표예요',
+  impeach_dup: '그 사람은 이미 탄핵 투표 중이에요', impeach_own: '내가 연 탄핵은 자동으로 찬성이에요', closed: '이미 끝난 투표예요', admin_vote: '관리자는 투표하지 않아요', bad_plan: '1안이나 2안을 골라 주세요',
 };
 const errText = (ex) => ERR[ex && ex.code] || '잠시 뒤 다시 해 주세요';
 
@@ -238,6 +238,7 @@ const roundLabel = (r) => `${Number(r.slice(5, 7))}/${Number(r.slice(8, 10))} ${
 function feedText(ev) {
   const g = G[ev.game];
   if (ev.kind === 'join') return `<b>${esc(ev.who)}</b>님이 들어왔어요`;
+  if (ev.kind === 'tax') return `세금 투표 결과 <b>${ev.plan}안</b> 확정 (1안 ${ev.v1}표 · 2안 ${ev.v2}표) · 총 ${ev.coins}코인 걷힘`;
   if (ev.kind === 'gift') return `<b>${esc(ev.who)}</b>님이 <b>${esc(ev.to)}</b>님에게 ${ev.coins}코인 선물`;
   if (ev.kind === 'impeach') return `<b>${esc(ev.who)}</b>님이 <b>${esc(ev.target)}</b>님 탄핵 투표를 열었어요 · 1시간 · 정치 탭에서 찬반 투표`;
   if (ev.kind === 'impeached') return ev.passed
@@ -281,6 +282,7 @@ function render() {
   const main = $('#main');
   const d = S.data;
   const kids = [];
+  if (d) kids.push(taxNotice());
   if (d && d.storage === 'mock') kids.push(h('p', { class: 'warnbar' }, '테스트 모드(?mock): 이 브라우저 안에서만 저장돼요'));
   if (!S.me) kids.push(joinCard());
   if (S.me) kids.push(tabsBar());
@@ -462,7 +464,7 @@ function voteMini() {
 }
 function feedCard() {
   const d = S.data;
-  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리', rename: '이름', shout: '한마디', gift: '선물', impeach: '탄핵', impeached: '탄핵' };
+  const label = { join: '입장', record: '1등', best: '신기록', jackpot: '당첨', penalty: '벌점', room: '대전', battle: '승리', rename: '이름', shout: '한마디', gift: '선물', impeach: '탄핵', impeached: '탄핵', tax: '세금' };
   return h('section', { class: 'card2' },
     h('div', { class: 'card2-head' }, h('h3', {}, '실시간 소식')),
     d.feed.length ? h('ul', { class: 'feed' }, ...d.feed.slice(0, 20).map((ev) => {
@@ -542,6 +544,46 @@ function pickPerson(key) {
   sel.value = S.pol[key] || '';
   sel.addEventListener('change', () => { S.pol[key] = sel.value; });
   return sel;
+}
+/* ================= 공지: 세금 투표 (맨 위) ================= */
+const TAX_PLANS = [
+  [1, '1안 · 순위별 누진세', `1등 80% · 2등 70% · 3등 60% · 4등 50% · 5등 40% · 6등 30% · 7등 20% · 8등 10% · 9등 0% · 10등·11등은 걷은 세금에서 ${TAX.grant}코인씩 지원`],
+  [2, '2안 · 일괄 50%', '모두 가진 코인의 50%를 세금으로 내요'],
+];
+function taxNotice() {
+  const d = S.data;
+  const t = d.tax;
+  const now = storeImpl.now();
+  if (t.result && now - t.result.at > 3 * 86400e3) return null;
+  const me = mine();
+  const canVote = !!(me && !d.amAdmin && t.open);
+  const total = t.v1 + t.v2;
+  const plans = h('div', { class: 'tax-plans' }, ...TAX_PLANS.map(([n, title, desc]) => {
+    const votes = n === 1 ? t.v1 : t.v2;
+    const win = t.result && t.result.plan === n;
+    return h('div', { class: 'tax-plan' + (t.mine === n ? ' picked' : '') + (win ? ' win' : '') },
+      h('div', { class: 'tax-pt' }, h('b', {}, title), h('span', { class: 'tax-n' }, `${t.result ? (n === 1 ? t.result.v1 : t.result.v2) : votes}표`)),
+      h('p', {}, desc),
+      canVote ? h('button', { type: 'button', class: 'btn small' + (t.mine === n ? ' sun' : ''), disabled: !!S.busy.tax, onclick: () => act('tax', () => backend.taxVote(n)) }, t.mine === n ? '내 선택' : `${n}안에 투표`) : null,
+      win ? h('span', { class: 'chip-s' }, '확정') : null);
+  }));
+  let status;
+  if (t.result) {
+    const r = t.myRow;
+    const mineTxt = !r ? '' : r.amount < 0 ? ` · 나(${r.rank}등): 세금 ${-r.amount}코인` : r.amount > 0 ? ` · 나(${r.rank}등): ${r.amount}코인 지원받음` : ` · 나(${r.rank}등): 세금 없음`;
+    status = h('p', { class: 'tax-st' }, h('b', {}, `결과: ${t.result.plan}안 확정`), ` (1안 ${t.result.v1}표 · 2안 ${t.result.v2}표${t.result.v1 === t.result.v2 ? ' · 동점이라 2안' : ''})${mineTxt}`);
+  } else if (t.open) {
+    status = h('p', { class: 'tax-st' }, '오늘 18:00 마감 · ', h('b', { 'data-left': t.closesAt }, left(t.closesAt - now)), ` · ${total}명 투표 · 다수결, 동점이면 2안 · 마감 전까지 바꿀 수 있어요`);
+  } else status = h('p', { class: 'tax-st' }, '투표 마감 · 결과 집계 중…');
+  const rows = t.rows ? Object.entries(t.rows).map(([uid, x]) => ({ name: nameOf(uid), ...x })).sort((a, b) => a.rank - b.rank) : null;
+  return h('section', { class: 'notice tax', role: 'region', 'aria-label': '공지' },
+    h('div', { class: 'notice-h' }, h('span', { class: 'chip-s red' }, '공지'), h('h3', {}, '세금을 한 번 걷습니다')),
+    h('p', { class: 'muted' }, '코인 인플레이션이 너무 심해서 세금을 한 번 걷어요. 걷는 방식은 투표 다수결로 정해요. 등수와 세금은 마감 순간 코인 기준이에요.'),
+    plans, status,
+    S.err.tax ? h('p', { class: 'g-msg bad' }, S.err.tax) : null,
+    !me && t.open ? h('p', { class: 'muted small' }, '입장하면 투표할 수 있어요') : null,
+    rows && rows.length ? h('details', { class: 'tax-rows' }, h('summary', {}, '전체 세금 내역'),
+      h('ul', {}, ...rows.map((x) => h('li', {}, h('span', {}, `${x.rank}등 ${x.name}`), h('span', { class: 'muted' }, `${x.coins}코인`), h('b', {}, x.amount < 0 ? `-${-x.amount}` : x.amount > 0 ? `+${x.amount}` : '0'))))) : null);
 }
 function impeachCard() {
   const d = S.data;

@@ -3,6 +3,27 @@
 // 관리자(admins/<uid>)는 게임을 안 하므로 순위·참가자 목록·소식에서 숨김
 // 정치: 투표는 하루 2번(정오·자정) · 20코인 내면 그 회차에 나를 찍은 사람 보기 · 코인 선물 · 긴급 탄핵(50코인, 1시간)
 export const RULES = { play: 1, record: 100, bet: 1, jackpot: 99, odds: 100, penalty: 100, rename: 50, reveal: 20, impeach: 50, impeachMin: 3, impeachMinutes: 60 };
+// 세금 국민투표 (한 번만): 18시 마감, 다수결. 1안 = 순위별 누진세 + 10등 이하 100코인 지원, 2안 = 일괄 50%
+export const TAX = {
+  closesAt: Date.parse('2026-12-08T18:00:00+09:00'),
+  rates: [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0], // 1~9등
+  grant: 100, // 10등 이하
+  flat: 0.5,
+  tie: 2, // 동점이면 2안
+};
+export function taxRows(players, plan) {
+  // players: 실제 코인(벌점 뺀) 기준. 동점은 같은 등수(더 많은 사람 수 + 1)
+  const rows = {};
+  for (const p of players) {
+    const c = Math.max(0, p.coins);
+    const rank = 1 + players.filter((q) => q.coins > p.coins).length;
+    let amount;
+    if (plan === 1) amount = rank <= TAX.rates.length ? -Math.floor(c * TAX.rates[rank - 1]) : TAX.grant;
+    else amount = -Math.floor(c * TAX.flat);
+    rows[p.key] = { rank, coins: p.coins, amount };
+  }
+  return rows;
+}
 export const NAME_MAX = 5;
 export const CHAT_MAX = 100;
 export const SHOUT_MAX = 30; // 1등 한마디 (코인 1등, 게임별 1등)
@@ -83,8 +104,8 @@ export function createBackend(store) {
   let me = null;
   let onState = () => {};
   let onStatus = () => {};
-  const raw = { players: null, best: null, feed: null, admins: null, rooms: null, votes: null, penalties: null, gifts: null, impeach: null, reveals: null };
-  const NEED = ['players', 'best', 'feed', 'rooms', 'votes', 'penalties', 'gifts', 'impeach', 'reveals'];
+  const raw = { players: null, best: null, feed: null, admins: null, rooms: null, votes: null, penalties: null, gifts: null, impeach: null, reveals: null, tax: null };
+  const NEED = ['players', 'best', 'feed', 'rooms', 'votes', 'penalties', 'gifts', 'impeach', 'reveals', 'tax'];
   let state = null;
 
   function build() {
@@ -135,14 +156,26 @@ export function createBackend(store) {
     const round = roundOf(now);
     const votes = (raw.votes || {})[round] || {};
     const vote = { round, closesAt: closeAt(round), tally: tally(votes), voters: Object.keys(votes).length, mine: me ? votes[me.key] || '' : '', revealed: revealed(round), who: revealed(round) ? votersFor(round) : null };
-    state = { storage: store.kind, now, rules: RULES, players, best, feed, rooms, vote, penalties: penLog, impeach, admins: adm, amAdmin: !!(me && adm[me.key]) };
+    const tx0 = raw.tax || {};
+    const tv = Object.entries(tx0.votes || {}).filter(([u, v]) => byKey[u] && (v === 1 || v === 2));
+    const tres = tx0.result || null;
+    const tax = {
+      closesAt: TAX.closesAt, open: !tres && now < TAX.closesAt,
+      v1: tv.filter(([, v]) => v === 1).length, v2: tv.filter(([, v]) => v === 2).length,
+      mine: me ? ((tx0.votes || {})[me.key] || 0) : 0,
+      result: tres ? { plan: tres.plan, v1: tres.v1, v2: tres.v2, at: tres.at } : null,
+      myRow: tres && me ? ((tres.rows || {})[me.key] || null) : null,
+      paid: !!(me && (tx0.paid || {})[me.key]),
+      rows: tres ? tres.rows || {} : null,
+    };
+    state = { storage: store.kind, now, rules: RULES, players, best, feed, rooms, vote, penalties: penLog, impeach, tax, admins: adm, amAdmin: !!(me && adm[me.key]) };
     return state;
   }
   let emitT = 0;
   const emit = () => {
     if (NEED.some((k) => raw[k] === null)) return;
     clearTimeout(emitT);
-    emitT = setTimeout(() => { onState(build()); settle(); battleChores(); politicsChores(); }, 0);
+    emitT = setTimeout(() => { onState(build()); settle(); battleChores(); politicsChores(); taxChores(); }, 0);
   };
 
   // 지난 회차 정산: 정오가 지난 뒤 처음 들어온 사람이 한 번만 기록 (penalties/<회차> 가 없을 때만)
@@ -220,6 +253,31 @@ export function createBackend(store) {
       }
     } catch { /* 다음 기회에 */ } finally { pchores = false; }
   }
+  // 세금: 마감 뒤 처음 들어온 사람이 그 순간 순위로 결과를 한 번 기록 → 각자 자기 몫을 한 번만 반영
+  let tchores = false, taxTry = 0;
+  async function taxChores() {
+    if (tchores || !me || !state || state.amAdmin) return;
+    if (!state.tax.result && store.now() >= TAX.closesAt) { if (Date.now() - taxTry < 10e3) return; taxTry = Date.now(); }
+    const t = state.tax;
+    tchores = true;
+    try {
+      if (!t.result && store.now() >= TAX.closesAt) {
+        const plan = t.v1 > t.v2 ? 1 : t.v2 > t.v1 ? 2 : TAX.tie;
+        const rows = taxRows(state.players, plan);
+        const at = store.now();
+        const r = await store.tx('tax/result', (cur) => (cur ? undefined : { plan, v1: t.v1, v2: t.v2, at, by: me.key, rows })).catch(() => ({}));
+        if (r.committed) {
+          const total = Object.values(rows).filter((x) => x.amount < 0).reduce((a, x) => a - x.amount, 0);
+          await store.push('feed', { t: at, kind: 'tax', who: '세무서', plan, v1: t.v1, v2: t.v2, coins: total });
+        }
+        return;
+      }
+      if (t.result && t.myRow && !t.paid) {
+        const c = await store.tx(`tax/paid/${me.key}`, (cur) => (cur ? undefined : true));
+        if (c.committed && t.myRow.amount) await store.tx(`players/${me.key}/coins`, (v) => Math.max(0, (v || 0) + t.myRow.amount));
+      }
+    } catch { /* 다음 기회에 */ } finally { tchores = false; }
+  }
   async function pay(amount) {
     if (!amount) return;
     const uid = me.key;
@@ -271,7 +329,7 @@ export function createBackend(store) {
       const sub = (key, opts) => store.on(key, (v) => { if (v === undefined) { onStatus(false); return; } raw[key] = v || {}; emit(); }, opts);
       sub('players'); sub('best'); sub('feed', { last: FEED_LEN }); sub('rooms', { last: ROOMS_LEN });
       sub('votes'); sub('penalties'); sub('admins');
-      sub('gifts', { last: 60 }); sub('impeach', { last: 20 }); sub('reveals');
+      sub('gifts', { last: 60 }); sub('impeach', { last: 20 }); sub('reveals'); sub('tax');
       store.onConnected((on) => onStatus(on));
       // 정오가 지나면 화면 회차 갱신 + 정산
       setInterval(() => { if (state && roundOf(store.now()) !== state.vote.round) emit(); }, 15000);
@@ -280,6 +338,7 @@ export function createBackend(store) {
         if (!state) return;
         const now = store.now();
         if (state.impeach.some((x) => !x.result && now >= x.endAt)) { emit(); return; }
+        if (!state.tax.result && now >= TAX.closesAt && Date.now() - taxTry >= 10e3) { emit(); return; }
         if (state.rooms.some((r) => (r.phase === 'count' && now >= r.startAt) || (r.phase === 'play' && now > r.endAt + BATTLE.grace) || (r.phase === 'wait' && now - r.at > BATTLE.waitTTL))) emit();
       }, 1000);
     },
@@ -452,6 +511,14 @@ export function createBackend(store) {
       try { await store.push('gifts', { from: uid, to: target, amount: n, at }); } catch (ex) { await refund(n); throw ex; }
       await store.push('feed', { t: at, kind: 'gift', who: me.name, to: pl[target].name, coins: n });
     },
+    // 세금 방식 투표 (마감 전까지 바꿀 수 있음)
+    async taxVote(plan) {
+      const uid = myUid();
+      if (isAdmin(uid)) throw fail('admin_vote');
+      if (plan !== 1 && plan !== 2) throw fail('bad_plan');
+      if (store.now() >= TAX.closesAt || (raw.tax || {}).result) throw fail('closed');
+      await store.set(`tax/votes/${uid}`, plan);
+    },
     // 긴급 탄핵: 50코인 내고 열면 1시간 찬반 투표 (연 사람은 자동 찬성)
     async impeach(target) {
       const uid = myUid();
@@ -554,7 +621,7 @@ export function createBackend(store) {
         for (const k of Object.keys(pl)) Object.assign(up, { [`players/${k}/coins`]: 0, [`players/${k}/plays`]: 0, [`players/${k}/bets`]: 0 });
         await store.update(up);
       } else if (op === 'wipe') {
-        await store.update({ best: null, feed: null, players: null, names: null, votes: null, penalties: null, rooms: null, gifts: null, impeach: null, reveals: null });
+        await store.update({ best: null, feed: null, players: null, names: null, votes: null, penalties: null, rooms: null, gifts: null, impeach: null, reveals: null, tax: null });
       } else throw fail('bad_op');
     },
     adminHelp: 'Firebase 콘솔 → Realtime Database → 데이터에서 admins 아래에 내 uid: true 를 넣으면 관리자가 돼요',

@@ -138,6 +138,25 @@
           ".validate": "newData.val() === true"
         }
       }
+    },
+    "tax": {
+      ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
+      "votes": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && root.child('players').child(auth.uid).exists() && !root.child('admins').child(auth.uid).exists() && !root.child('tax').child('result').exists() && now < 1796720400000",
+          ".validate": "newData.isNumber() && (newData.val() === 1 || newData.val() === 2)"
+        }
+      },
+      "result": {
+        ".write": "auth != null && !data.exists() && root.child('players').child(auth.uid).exists() && now >= 1796720400000 - 60000",
+        ".validate": "newData.hasChildren(['plan', 'v1', 'v2', 'at', 'by', 'rows']) && newData.child('by').val() === auth.uid && (newData.child('plan').val() === 1 || newData.child('plan').val() === 2)"
+      },
+      "paid": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && !data.exists() && root.child('tax').child('result').child('rows').child($uid).exists()",
+          ".validate": "newData.val() === true"
+        }
+      }
     }
   }
 }

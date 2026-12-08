@@ -19,6 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # 휴대폰이 옛 파일을 캐시로 계속 쓰지 않게: 배포마다 파일 주소에 버전을 붙이고 version.txt로 알림
+      - name: Version assets
+        run: node scripts/version.mjs "${GITHUB_SHA::8}"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

@@ -867,6 +867,18 @@ function adminCard() {
 addEventListener('hashchange', () => { cache.admin = null; render(); });
 
 // 남은 시간 표시는 1초마다
+// 새 버전이 배포되면 자동 새로고침 (게임 중·입력 중이면 미룸). 배포 때 __BUILD__ 가 커밋 번호로 바뀜
+const BUILD = '__BUILD__';
+async function checkUpdate() {
+  if (BUILD.startsWith('__')) return;
+  try {
+    const v = (await (await fetch(`version.txt?t=${Date.now()}`, { cache: 'no-store' })).text()).trim();
+    if (v && v !== BUILD && !document.querySelector('.game') && !typing() && !document.activeElement?.matches?.('input, textarea, select')) location.reload();
+  } catch { /* 오프라인 */ }
+}
+setInterval(checkUpdate, 60e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+checkUpdate();
 setInterval(() => { for (const el of document.querySelectorAll('[data-left]')) el.textContent = left(Number(el.dataset.left) - storeImpl.now()); }, 1000);
 setInterval(() => { if (S.data && !S.playing) render(); }, 30000);
 render();
